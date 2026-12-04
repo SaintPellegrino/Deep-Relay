@@ -1,7 +1,7 @@
 /* Instruments display actual game state. No cosmetic energy resource or invented weapons. */
 (function(root){
   'use strict';
-  const ink='#09131f',edge='#7897b1',white='#e6eef2',muted='#536b82';
+  const ink='#09131f',edge='#7897b1',white='#e6eef2';
   const face='Consolas, "Courier New", monospace';
   const nodes=[
     {id:21,x:0,y:0,label:'DISPATCH'},{id:20,x:1,y:0,label:'SWITCHYARD'},{id:22,x:2,y:0,label:'VIADUCT'},
@@ -16,6 +16,7 @@
     {id:17,x:3,y:4,label:'GLASSROOT'},{id:18,x:4,y:4,label:'THORNWATCH'},{id:19,x:5,y:4,label:'ORCHARD'}
   ];
   const fallbackLinks=[[0,1],[1,2],[2,0],[0,3],[3,4],[4,5],[1,6],[6,7],[2,8],[8,9],[9,10]];
+  const nodeById=new Map(nodes.map(node=>[node.id,node]));
   function model(s,C){
     const rover=s.mode==='rover',max=rover?(s.flags.chassis?8:6):4;
     return{health:Math.max(0,Math.min(max,s.hp[rover?'rover':'pilot'])),max,
@@ -41,39 +42,62 @@
   }
   function linksFor(C){return C.ROOM_LINKS||fallbackLinks;}
   function endpoints(link){return Array.isArray(link)?link:[link.a,link.b];}
+  function mapRoute(a,b,ax,ay,bx,by){
+    // Separate the long loops from the short tracks between adjacent stations.
+    if(a===2&&b===8){const lane=(ax+bx)/2;return [[ax,ay],[lane,ay],[lane,by],[bx,by]];}
+    if(ay===by&&Math.abs(bx-ax)>62){
+      const lane=ay+(a===19?13:-13);
+      return [[ax,ay],[ax,lane],[bx,lane],[bx,by]];
+    }
+    if(a===28&&b===0){
+      const lane=by+12;
+      return [[ax-7,ay],[ax-7,lane],[bx+8,lane],[bx+8,by]];
+    }
+    if(ax!==bx&&ay!==by){const lane=(ay+by)/2;return [[ax,ay],[ax,lane],[bx,lane],[bx,by]];}
+    return [[ax,ay],[bx,by]];
+  }
+  function routeArrow(h,x,y,direction,color){
+    h.line(x-2*direction,y-2,x,y,color);h.line(x-2*direction,y+2,x,y,color);
+  }
+  function stationMark(h,x,y,foot,active){
+    if(foot){
+      h.r(x,y,5,1,'#add7dc');h.r(x,y+1,1,5,'#add7dc');h.r(x+4,y+1,1,5,'#add7dc');
+    }else{
+      const color=active?'#ffd48f':'#9dbdbb';
+      h.r(x,y,1,6,color);h.r(x+1,y,4,2,color);h.r(x+1,y+2,2,1,color);
+    }
+  }
   function navigation(c,s,C,{large=false}={}){
-    const h=helpers(c),m=model(s,C),dx=large?61:10.6,dy=large?25:4;
-    const ox=large?14:316,oy=large?51:4,w=large?50:8,height=large?17:2;
-    const list=nodes.filter(n=>n.id<m.count),get=id=>list.find(n=>n.id===id);
+    const h=helpers(c),m=model(s,C),dx=large?61:10.6,dy=large?24:4;
+    const ox=large?14:316,oy=large?54:4,w=large?50:8,height=large?16:2;
     const echoes=large&&s.flags.echoLens?new Set(C.echoTargets(s).filter(target=>target.kind==='gate').map(target=>target.to)):null;
     for(const link of linksFor(C)){
-      const[a,b]=endpoints(link),n=get(a),v=get(b);if(!n||!v)continue;
+      const[a,b]=endpoints(link),n=nodeById.get(a),v=nodeById.get(b);if(!n||!v||a>=m.count||b>=m.count)continue;
       const discovered=m.visited.has(a)||m.visited.has(b);
-      const yardReturn=link.kind==='yard-power',wellLift=link.kind==='echo-lift';
-      const open=wellLift?s.flags.echoLens:yardReturn?s.flags.yardPower:(link.kind==='shortcut'||link.kind==='relay')&&s.flags.canopyRelay;
-      const color=open?'#80c3aa':discovered?'#52748b':'#213143';
+      const oneWay=link.kind==='drop'||link.kind==='return'||link.kind==='echo-lift';
+      const nearby=s.room===a||(!oneWay&&s.room===b);
+      const open=link.kind==='echo-lift'?s.flags.echoLens:link.kind==='yard-power'?s.flags.yardPower:link.kind==='relay'&&s.flags.canopyRelay;
+      const color=open?'#80c3aa':nearby?'#af9270':discovered?'#57778a':'#243543';
       const ax=ox+n.x*dx+w/2,ay=oy+n.y*dy+height/2,bx=ox+v.x*dx+w/2,by=oy+v.y*dy+height/2;
-      // Route long same-row links around intervening rooms, not through their boxes.
-      if(large&&n.y===v.y&&Math.abs(n.x-v.x)>1){const channel=n.y===4?oy+4*dy+height+3:oy+n.y*dy-4;h.line(ax,ay,ax,channel,color);h.line(ax,channel,bx,channel,color);h.line(bx,channel,bx,by,color);}
-      else if(large&&yardReturn){const channel=oy+height+4;h.line(ax,ay,ax,channel,color);h.line(ax,channel,bx,channel,color);h.line(bx,channel,bx,by,color);}
-      else if(large&&wellLift){
-        const channel=oy+dy+height+3,dockX=bx+w/4;
-        h.line(ax,ay,ax,channel,color);h.line(ax,channel,dockX,channel,color);h.line(dockX,channel,dockX,by+height/2,color);
-        if(open){h.line(dockX-2,channel+1,dockX,channel-1,color);h.line(dockX+2,channel+1,dockX,channel-1,color);}
+      if(!large){h.line(ax,ay,bx,by,color);continue;}
+      const path=mapRoute(a,b,ax,ay,bx,by);
+      for(let i=1;i<path.length;i++){
+        const [x,y]=path[i-1],[nextX,nextY]=path[i];h.line(x,y,nextX,nextY,color);
+        if(oneWay&&discovered&&y===nextY&&x!==nextX)routeArrow(h,Math.round((x+nextX)/2),y,Math.sign(nextX-x),color);
       }
-      else if(large&&a===2&&b===8){
-        const lane=ox+(w+dx)/2;
-        h.line(ax,ay,lane,ay,color);h.line(lane,ay,lane,by,color);h.line(lane,by,bx,by,color);
-      }
-      else h.line(ax,ay,bx,by,color);
     }
-    for(const n of list){
+    for(const n of nodes){
+      if(n.id>=m.count)continue;
       const x=ox+n.x*dx,y=oy+n.y*dy,current=n.id===s.room,seen=m.visited.has(n.id);
       const echo=echoes&&echoes.has(n.id)&&!seen;
-      h.r(x,y,w,height,current?'#ffc879':seen?'#75b5df':echo?'#b6ead8':'#263a51');
-      if(large){h.r(x+1,y+1,w-2,height-2,current?'#274d67':seen?'#172e43':'#0d1b2b');
-        h.t(n.label,x+4,y+5,seen?white:echo?'#c6f6e6':muted,5.5);
-        h.r(x+5,y+13,w-10,1,current?'#ffc879':seen?'#447da0':'#1c3045');
+      const rim=current?'#ffc879':seen?'#75b5df':echo?'#b6ead8':'#2f465b';
+      h.r(x,y,w,height,rim);
+      if(large){h.r(x+1,y+1,w-2,height-2,current?'#3c3931':seen?'#172e43':'#0d1b2b');
+        h.t(n.label,x+4,y+5,current?'#ffdfab':seen?white:echo?'#c6f6e6':'#7991a3',6);
+        if(current){h.r(x-1,y+4,3,8,rim);h.r(x+4,y+height-3,7,1,rim);}
+        if(seen&&(C.isInterior(n.id)||C.BEACONS[n.id]))stationMark(h,x+w-8,y+5,C.isInterior(n.id),s.checkpoint===n.id);
+      }else if(current){
+        h.r(x+2,y-1,4,4,'#fff0bb');h.r(x+3,y,2,2,'#ad683d');
       }
     }
   }
@@ -90,15 +114,23 @@
       else S.drawPilot(c,{x:-5,y:-18,w:10,h:16,face:1,aimX:0,aimY:1},{vault:true,time:0});
       c.restore();
     }
-    h.t(m.rover?'HULL':'SUIT',38,4,'#ede7d3',6);
+    const lowHealth=m.health<=Math.ceil(m.max/3),takingHit=(s.p.inv||0)>.88;
+    h.t(m.rover?'HULL':'SUIT',38,4,lowHealth?'#ffd29d':'#ede7d3',6);
     h.t('CHG',38,15,m.ready?'#b8f4df':'#8dafa9',5.5);
     const barX=59,barW=73;
     for(let i=0;i<m.max;i++){
       const x=Math.floor(barX+i*barW/m.max),w=Math.floor(barX+(i+1)*barW/m.max)-x-1;
-      h.r(x,5,w,6,i<m.health?'#cb695a':'#37434a');if(i<m.health)h.r(x,5,w,1,'#f9c08a');
+      const filled=i<m.health;
+      h.r(x,5,w,7,filled?(takingHit?'#ffe3ba':lowHealth?'#e47654':'#ad6855'):'#26353d');
+      h.r(x,5,w,1,filled?(lowHealth?'#ffbe82':'#e4b88c'):'#47555d');
+      if(filled)h.r(x+1,10,Math.max(1,w-2),1,lowHealth?'#a53e35':'#7f473e');
     }
     h.r(barX,16,barW-1,3,'#31494e');
-    if(m.charge>0)h.r(barX,16,Math.max(1,Math.floor((barW-1)*m.charge)),3,m.ready?'#e1f7c9':'#71c9ba');
+    if(m.charge>0){
+      const width=Math.max(1,Math.floor((barW-1)*m.charge));
+      h.r(barX,16,width,3,m.ready?'#b7e7bc':'#71c9ba');
+      h.r(barX+width-1,15,1,5,m.ready?'#fff5be':'#d2ffed');
+    }
     h.r(140,4,1,16,'#38515a');
     h.t(C.NAMES[s.room],149,4,'#ede8d6',6.5);
     const action=m.ready?(touch?'RELEASE':controller?'RELEASE Y':'RELEASE K'):m.charge>0?'CHARGING':m.rover?'ROVER':'PILOT';
@@ -109,7 +141,14 @@
     if(s.flags.repeater){const x=294-fitted.length*21;h.t(touch?'RPT':controller?'LB':'Q',x,9,s.repeater?'#f1bb7e':'#97cbb6',6);}
     h.r(311,2,70,21,'#0b1922');navigation(c,s,C);
     const boss=s.enemies.find(e=>e.kind==='boss'||e.kind==='crusher'||e.kind==='warden');
-    if(boss){frame(h,135,27,114,8);h.r(138,30,Math.round(108*boss.hp/boss.maxHp),2,'#e77283');}
+    if(boss){
+      const exposed=boss.relayOpen||boss.venting||boss.phase==='stunned';
+      const label=boss.kind==='boss'?'GUARDIAN':boss.kind==='crusher'?'CRUSHER':'WARDEN';
+      const color=exposed?'#ffcb7e':'#d57879';
+      frame(h,131,27,122,9);h.t(label,135,29,color,5.5);
+      h.r(167,30,82,3,'#3e404a');h.r(167,30,Math.round(82*boss.hp/boss.maxHp),3,color);
+      for(let i=1;i<4;i++)h.r(167+Math.round(i*82/4),30,1,3,ink);
+    }
     h.r(0,201,384,15,'#0a1620');h.r(0,201,384,1,'#405765');
     c.font='6px '+face;
     const labelWidth=31;
@@ -127,14 +166,23 @@
   }
   function drawMap(c,s,C,{controller=false,touch=false}={}){
     c.save();const h=helpers(c),m=model(s,C);
-    h.r(0,25,384,176,'#08121cf9');h.t('COLONY SURVEY',15,32,'#c2e0ee',9);
-    h.t(m.visited.size+' / '+m.count+' ROOMS',258,34,'#9bbbd1',7);
+    h.r(0,25,384,176,'#08121cf9');h.r(0,25,384,24,'#10212c');
+    h.r(0,48,384,1,'#375260');h.r(9,32,2,11,'#ffc879');
+    h.t('COLONY SURVEY',15,28,'#91afba',5.5);h.t(C.NAMES[s.room],15,36,'#ffdfab',8);
+    h.t(m.visited.size+' / '+m.count+' ROOMS',263,30,'#c1d7db',6.5);
+    const progressWidth=106;
+    h.r(263,41,progressWidth,2,'#354950');h.r(263,41,Math.round(progressWidth*m.visited.size/m.count),2,'#90c9bd');
     navigation(c,s,C,{large:true});
-    h.t(s.flags.echoLens?'AMBER: YOU / BLUE: VISITED / MINT: LOCAL ECHO':'AMBER: YOU / BLUE: VISITED / DARK: UNKNOWN',16,177,'#94b4cc',5);
+    h.r(0,174,384,1,'#293d49');
+    stationMark(h,15,177,false,s.room===s.checkpoint);h.t('BEACON',24,177,'#b4c8cb',5.5);
+    stationMark(h,52,177,true,false);h.t('ON FOOT',61,177,'#b4c8cb',5.5);
+    routeArrow(h,95,180,1,'#b4c8cb');h.t('ONE WAY',100,177,'#b4c8cb',5.5);
+    if(s.flags.echoLens){h.r(133,178,4,4,'#b6ead8');h.t('LOCAL ECHO',141,177,'#c6f6e6',5.5);}
     h.t(s.flags.yardPower?'YARD LINK ON':'YARD LINK OFF',221,177,s.flags.yardPower?'#80c3aa':'#647889',5);
     h.t(s.flags.canopyRelay?'RELAY LINK ON':'RELAY LINK OFF',303,177,s.flags.canopyRelay?'#80c3aa':'#647889',5);
     h.t(touch?'TAP MAP':controller?'VIEW: CLOSE':'M: CLOSE',touch?310:controller?310:321,191,'#ffc879',6);
     h.t('PUMPS '+(s.flags.drained?'ON':'OFF')+' / COIL '+(s.flags.pulseCoil?'ON':'--')+' / COOLING '+(s.flags.cooling?'ON':'--'),16,191,'#94b4cc',6);
+    h.t('SIGNALS '+s.signals.length+'/'+C.SIGNALS.length,181,191,'#a1c4bd',6);
     c.restore();
   }
   const api={version:21,model,nodes,draw,drawMap};

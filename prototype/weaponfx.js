@@ -20,8 +20,24 @@
   }
   const ready=typeof Image==='undefined'?Promise.resolve():new Promise(resolve=>{sheet=new Image();sheet.onload=()=>{prepare();diagnostics.loaded.push('sheet');diagnostics.status='ready';resolve();};sheet.onerror=()=>{diagnostics.failed.push(assets.sheet);diagnostics.status='fallback';resolve();};sheet.src=assets.sheet;});
   if(typeof Image==='undefined')diagnostics.status='fallback';
-  const LIMITS=Object.freeze({particles:144,flashes:18,rings:6});
+  const LIMITS=Object.freeze({particles:144,trails:144,flashes:18,rings:6});
   const color={white:'#f3f5d6',amber:'#f2b25e',hot:'#fff7b5',cyan:'#99ecdf',blue:'#67bce9',pink:'#f18099',dust:'#99a28a',smoke:'#55716d',rust:'#d39461'};
+  // Spacing and lifetime are in world pixels and seconds. Hostile wakes decay
+  // quickly so the leading chevron remains the only part that reads as a threat.
+  const wakes={
+    pistol:{spacing:8,life:.078,spread:.4,width:1,ink:'#c6cea8',fade:'#929f88'},
+    pistolCharge:{spacing:5,life:.095,spread:.9,width:1,ink:'#c2f4d9',fade:'#549f9d'},
+    cannon:{spacing:4,life:.145,spread:1.2,width:2,ink:'#ffd58c',fade:'#b36b4d'},
+    charge:{spacing:3,life:.18,spread:1.9,width:2,ink:'#b5faf0',fade:'#527eb7'},
+    dart:{spacing:4,life:.11,spread:.6,width:1,ink:'#eeadab',fade:'#995772'},
+    conductive:{spacing:3,life:.13,spread:1.35,width:1,ink:'#d5efaa',fade:'#679d82'},
+    arc:{spacing:3,life:.13,spread:1.7,width:1,ink:'#f0bcf5',fade:'#a276c0'}
+  };
+  function wakeOf(shot){
+    if(shot.enemy)return shot.arc?'arc':shot.conductive?'conductive':'dart';
+    if(shot.pilot)return shot.charged?'pistolCharge':'pistol';
+    return shot.charged?'charge':'cannon';
+  }
   const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
   function sprite(ctx,name,x,y,w,h,angle=0,alpha=1){
     if(!sheet||!sheet.complete||!sheet.naturalWidth)return false;const frame=FRAMES[name];if(!frame)return false;
@@ -29,9 +45,32 @@
     ctx.save();ctx.translate(Math.round(x*2)/2,Math.round(y*2)/2);ctx.rotate(angle);ctx.globalAlpha*=alpha;ctx.imageSmoothingEnabled=false;ctx.drawImage(sheet,source.x,source.y,source.w,source.h,-dw/2,-dh/2,dw,dh);ctx.restore();return true;
   }
   function create({chargeTime=()=>.6}={}){
-    const particles=[],flashes=[],rings=[];let time=0,serial=0;
+    const particles=[],trails=[],flashes=[],rings=[];
+    let tracks=new WeakMap(),time=0,serial=0;
     function trim(list,limit){if(list.length>limit)list.splice(0,list.length-limit);}
     function random(){serial=(Math.imul(serial+0x6d2b79f5,1664525)+1013904223)|0;return(serial>>>0)/4294967296;}
+    function trace(shot,dt){
+      const kind=wakeOf(shot),style=wakes[kind],x=shot.x+shot.w/2,y=shot.y+shot.h/2;
+      let track=tracks.get(shot);
+      if(!track){
+        track={x:x-shot.vx*dt,y:y-shot.vy*dt,next:style.spacing*.5,mark:0};
+        tracks.set(shot,track);
+      }
+      const dx=x-track.x,dy=y-track.y,distance=Math.hypot(dx,dy);
+      if(distance===0)return;
+      const ux=dx/distance,uy=dy/distance;
+      // Deposit motes along the actual path, including diagonal and climbing shots.
+      for(;track.next<=distance;track.next+=style.spacing){
+        const phase=kind==='charge'?Math.sin(track.mark*1.05):track.mark%2?1:-1;
+        const offset=phase*style.spread*(.35+random()*.65);
+        track.mark++;
+        const drift=offset*(kind==='charge'?15:9);
+        const life=style.life*(.8+random()*.2);
+        trails.push({kind,x:track.x+ux*track.next-uy*offset,y:track.y+uy*track.next+ux*offset,
+          vx:-ux*8-uy*drift,vy:-uy*8+ux*drift,ux,uy,offset,life,total:life});
+      }
+      track.next-=distance;track.x=x;track.y=y;
+    }
     function plume(x,y,count,kind,speed,dx=0,dy=0){
       for(let i=0;i<count;i++){const angle=random()*Math.PI*2,v=speed*(.3+random()*.7),life=(kind==='dust'?.3:.14)+random()*.22;
         particles.push({x,y,vx:Math.cos(angle)*v+dx*speed*.5,vy:Math.sin(angle)*v+dy*speed*.5,life,total:life,kind,size:kind==='smoke'?3:kind==='dust'?1+random():1,gravity:kind==='dust'?50:kind==='smoke'?-14:30});}
@@ -50,10 +89,56 @@
     function emit(e,state={}){
       const x=Number.isFinite(e.x)?e.x:0,y=Number.isFinite(e.y)?e.y:0,dx=e.dx===undefined?1:e.dx,dy=e.dy||0,angle=Math.atan2(dy,dx);
       switch(e.type){
-        case'shot':case'charge-shot':{const charged=e.type==='charge-shot';flash(charged?'chargedMuzzle':'muzzle',x+dx*(charged?7:4),y+dy*(charged?7:4),charged?26:17,charged?18:11,charged?.13:.065,angle);plume(x,y,charged?9:3,charged?'blue':'spark',charged?55:35,dx,dy);break;}
-        case'impact':if(e.material==='metal'){flash('armor',x,y,15,15,.12,angle);plume(x,y,e.charged?14:7,'spark',65,-dx,-dy);}else{flash('dust',x,y,18,15,.17);plume(x,y,e.charged?12:6,'dust',35,-dx,-dy);plume(x,y,2,'smoke',11);}if(e.charged)flash('chargedImpact',x,y,23,23,.16);break;
-        case'hit':{if(e.material==='organic'){plume(x,y,e.damage>1?10:6,'droplet',e.damage>1?45:30,-dx,-dy);flash('hit',x,y,8,8,.065,angle);break;}const armor=e.armor||e.material==='metal';flash(armor?'armor':'hit',x,y,e.damage>1?23:15,e.damage>1?23:15,.11,angle);if(armor)flash('hit',x,y,e.damage>1?13:9,e.damage>1?13:9,.07);plume(x,y,e.damage>1?10:5,armor?'spark':'blue',e.damage>1?68:44,-dx,-dy);break;}
-        case'destroy':flash('burst',x,y,e.kind==='boss'||e.kind==='crusher'?39:28,e.kind==='boss'||e.kind==='crusher'?39:28,.23);plume(x,y,19,'spark',75);plume(x,y,8,'smoke',21);rings.push({x,y,radius:17,life:.22,total:.22});trim(rings,LIMITS.rings);break;
+        case'shot':case'charge-shot':{
+          const charged=e.type==='charge-shot',size=e.pilot?.52:1,reach=(charged?7:4)*size;
+          flash(charged?'chargedMuzzle':'muzzle',x+dx*reach,y+dy*reach,(charged?26:17)*size,(charged?18:11)*size,charged?.13:.065,angle);
+          plume(x,y,Math.ceil((charged?9:3)*size),charged?'blue':'spark',(charged?55:35)*size,dx,dy);
+          break;
+        }
+        case'enemy-shot':case'arc-fire':{
+          const arc=e.type==='arc-fire';
+          flash('enemyBolt',x,y,arc?11:7,arc?11:7,.065,angle);
+          plume(x,y,arc?6:2,arc?'ion':e.conductive?'static':'hostile',arc?37:20);
+          break;
+        }
+        case'impact':{
+          const size=e.pilot&&!e.enemy?.64:1,metal=e.material==='metal';
+          const spark=e.arc?'ion':e.conductive?'static':'spark';
+          flash(metal?'armor':'dust',x,y,(metal?15:18)*size,15*size,metal?.12:.17,metal?angle:0);
+          plume(x,y,Math.ceil((e.charged?13:7)*size),metal?spark:'dust',(metal?65:35)*size,-dx,-dy);
+          if(!metal){
+            plume(x,y,e.pilot?1:2,'smoke',11);
+            if(e.arc||e.conductive)plume(x,y,4,spark,42,-dx,-dy);
+          }
+          if(e.charged)flash('chargedImpact',x,y,23*size,23*size,.16);
+          break;
+        }
+        case'hit':{
+          const size=e.pilot?.64:1,heavy=e.damage>1,armor=e.armor||e.material==='metal';
+          if(e.material==='organic'){
+            plume(x,y,Math.ceil((heavy?10:6)*size),'droplet',(heavy?45:30)*size,-dx,-dy);
+            flash('hit',x,y,8*size,8*size,.065,angle);
+            break;
+          }
+          const diameter=(heavy?23:15)*size;
+          flash(armor?'armor':'hit',x,y,diameter,diameter,.11,angle);
+          if(armor)flash('hit',x,y,diameter*.58,diameter*.58,.07);
+          plume(x,y,Math.ceil((heavy?10:5)*size),armor?'spark':'blue',(heavy?68:44)*size,-dx,-dy);
+          break;
+        }
+        case'destroy':{
+          if(e.material==='organic'){
+            flash('hit',x,y,13,13,.09);
+            plume(x,y,15,'droplet',44,0,-.8);
+            plume(x,y,5,'static',26);
+          }else{
+            const size=clamp(e.size||28,23,39);
+            flash('burst',x,y,size,size,.23);
+            plume(x,y,19,'spark',75);plume(x,y,8,'smoke',21);
+            rings.push({x,y,radius:size*.6,life:.22,total:.22});trim(rings,LIMITS.rings);
+          }
+          break;
+        }
         case'bell-break':case'yard-break':plume(x,y,10,'spark',59);plume(x,y,7,'dust',37);flash('armor',x,y,20,17,.12);break;
         case'shockwave':rings.push({x,y,radius:e.radius||26,life:.32,total:.32,coil:true});trim(rings,LIMITS.rings);plume(x,y,9,'blue',58);break;
         case'jump':case'land':{
@@ -73,26 +158,66 @@
         case'room':case'death':clear();break;
       }
     }
-    function clear(){particles.length=0;flashes.length=0;rings.length=0;}
-    function update(dt,paused=false){
+    function clear(){particles.length=0;trails.length=0;flashes.length=0;rings.length=0;tracks=new WeakMap();}
+    function update(dt,paused=false,shots=[]){
       if(paused)return;dt=clamp(Number(dt)||0,0,.1);time+=dt;
+      for(let i=trails.length-1;i>=0;i--){
+        const mote=trails[i];
+        mote.life-=dt;
+        if(mote.life<=0)trails.splice(i,1);
+        else {mote.x+=mote.vx*dt;mote.y+=mote.vy*dt;}
+      }
+      for(const shot of shots)trace(shot,dt);
+      trim(trails,LIMITS.trails);
       for(const p of particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=p.gravity*dt;p.vx*=Math.exp(-dt*2);p.life-=dt;
         if(p.kind==='water'&&p.y>=p.waterline)p.life=0;
       }
       for(const list of [particles,flashes,rings]){for(let i=list.length-1;i>=0;i--){if(list!==particles)list[i].life-=dt;if(list[i].life<=0)list.splice(i,1);}}
     }
+    function drawTrails(ctx){
+      ctx.save();
+      for(const mote of trails){
+        const style=wakes[mote.kind],remaining=mote.life/mote.total;
+        ctx.globalAlpha=remaining*.78;
+        ctx.fillStyle=remaining>.58?style.ink:style.fade;
+        const x=Math.round(mote.x),y=Math.round(mote.y);
+        ctx.fillRect(x,y,1,1);
+        if(remaining>.45&&style.width>1)ctx.fillRect(x-Math.round(mote.ux),y-Math.round(mote.uy),1,1);
+        if(mote.kind==='charge'){
+          // Two opposing glints wind around the charged tank round's axis.
+          ctx.fillStyle='#7096d2';ctx.globalAlpha=remaining*.55;
+          ctx.fillRect(Math.round(mote.x+2*mote.uy*mote.offset),Math.round(mote.y-2*mote.ux*mote.offset),1,1);
+        }else if((mote.kind==='arc'||mote.kind==='conductive')&&remaining>.58){
+          // A short crooked filament between alternate motes gives a bolt an
+          // electrical afterimage without lengthening the hostile hitbox.
+          ctx.globalAlpha=remaining*.48;ctx.beginPath();ctx.moveTo(x+.5,y+.5);
+          ctx.lineTo(Math.round(mote.x-mote.ux+mote.uy*mote.offset)+.5,Math.round(mote.y-mote.uy-mote.ux*mote.offset)+.5);
+          ctx.lineTo(Math.round(mote.x-2*mote.ux)+.5,Math.round(mote.y-2*mote.uy)+.5);
+          ctx.strokeStyle=style.ink;ctx.lineWidth=1;ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
     function drawShot(ctx,shot,state={}){
       const x=shot.x+shot.w/2,y=shot.y+shot.h/2,angle=Math.atan2(shot.vy,shot.vx),charged=!!shot.charged,enemy=!!shot.enemy;
       ctx.save();ctx.translate(Math.round(x*2)/2,Math.round(y*2)/2);ctx.rotate(angle);
       // The short trail follows velocity; its length never resembles another projectile.
-      ctx.globalAlpha=.5;ctx.fillStyle=enemy?color.pink:charged?color.blue:color.amber;ctx.fillRect(charged?-16:-10,-1,charged?12:8,2);ctx.globalAlpha=1;
+      const wake=wakes[wakeOf(shot)],pistol=!!shot.pilot&&!enemy;
+      ctx.globalAlpha=.5;ctx.fillStyle=wake.ink;
+      ctx.fillRect(pistol?-5:charged?-12:-7,-.5,pistol?4:charged?8:5,pistol?1:2);ctx.globalAlpha=1;
       if(enemy){
         // A split dart reads differently from the player's single straight tracer at any hue.
         ctx.fillStyle='#342743';ctx.fillRect(-6,-2,9,4);
         ctx.beginPath();
         for(const lead of [-3,2]){ctx.moveTo(lead-3,-3);ctx.lineTo(lead,0);ctx.lineTo(lead-3,3);}
         ctx.lineJoin='round';ctx.lineWidth=2.5;ctx.strokeStyle='#462a46';ctx.stroke();
-        ctx.lineWidth=1;ctx.strokeStyle='#ffd49e';ctx.stroke();
+        ctx.lineWidth=1;ctx.strokeStyle=shot.arc||shot.conductive?wake.ink:'#ffd49e';ctx.stroke();
+        ctx.restore();return;
+      }
+      if(pistol){
+        ctx.fillStyle=charged?'#467d83':'#797962';ctx.fillRect(-3,-1,6,2);
+        ctx.fillStyle=charged?color.cyan:'#eee2b8';ctx.fillRect(-2,-.5,5,1);
+        if(charged){ctx.fillStyle=color.white;ctx.fillRect(0,-1.5,2,3);}
         ctx.restore();return;
       }
       const name=charged?'orb':'bolt';
@@ -107,7 +232,10 @@
     function draw(ctx,state={},muzzle){
       ctx.save();
       for(const p of particles){const age=1-p.life/p.total;ctx.globalAlpha=Math.min(1,p.life/.1)*(p.kind==='smoke'?.38:.85);ctx.fillStyle=p.kind==='blue'?color.cyan:p.kind==='dust'?color.dust:p.kind==='smoke'?color.smoke:p.kind==='rust'?color.rust:age<.35?color.hot:color.amber;
-        if(p.kind==='droplet'){
+        if(p.kind==='ion'||p.kind==='static'||p.kind==='hostile'){
+          const style=wakes[p.kind==='ion'?'arc':p.kind==='static'?'conductive':'dart'];
+          ctx.fillStyle=age<.45?style.ink:style.fade;ctx.fillRect(Math.round(p.x),Math.round(p.y),2,1);
+        }else if(p.kind==='droplet'){
           ctx.fillStyle=age<.42?'#e8ae9f':'#ac7789';ctx.fillRect(Math.round(p.x),Math.round(p.y),age<.4?3:2,age<.4?2:1);
         }else if(p.kind==='water'){
           ctx.fillStyle=age<.45?'#94c9ca':'#629da7';
@@ -130,7 +258,7 @@
       if(muzzle&&state.charging&&state.charge>0){const charge=clamp(state.charge/chargeTime(state),0,1),pulse=.55+Math.sin(time*32)*.2;ctx.globalAlpha=pulse;ctx.strokeStyle=charge>=1?color.white:color.cyan;ctx.lineWidth=1;ctx.beginPath();ctx.arc(muzzle.x,muzzle.y,2+charge*3,-time*12,-time*12+4.6);ctx.stroke();ctx.fillStyle=color.white;ctx.fillRect(muzzle.x-1,muzzle.y-1,2,2);}
       ctx.restore();
     }
-    return{emit,update,clear,draw,drawShot,get diagnostics(){return{particles:particles.length,flashes:flashes.length,rings:rings.length,time,limits:LIMITS};},get snapshot(){return{particles:particles.map(p=>({...p})),flashes:flashes.map(f=>({...f})),rings:rings.map(r=>({...r}))};}};
+    return{emit,update,clear,draw,drawShot,drawTrails,get diagnostics(){return{particles:particles.length,trails:trails.length,flashes:flashes.length,rings:rings.length,time,limits:LIMITS};},get snapshot(){return{particles:particles.map(p=>({...p})),trails:trails.map(p=>({...p})),flashes:flashes.map(f=>({...f})),rings:rings.map(r=>({...r}))};}};
   }
   return{version:21,create,ready,assets,frames:FRAMES,diagnostics,LIMITS};
 });

@@ -5,6 +5,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const W=384, H=216, FLOOR=184, VERSION=2, ROVER_W=36, ROVER_H=22, GROUND_Y=FLOOR-ROVER_H, ROVER_MUZZLE_X=26, ROVER_MUZZLE_HEIGHT=16;
+  const SIDEARM={standard:{w:3,h:2,damage:1},charged:{w:5,h:4,damage:2},cycle:.23};
+  const CANNON={standard:{w:4,h:4,damage:2},charged:{w:8,h:6,damage:3},cycle:.18};
   const NAMES=[
     'SERVICE DOCK','FLOODED APPROACH','DRAIN CHANNEL','MAGNETIC RISE','UPPER GANTRY','RELAY CROWN',
     'SERVICE ACCESS','PUMP CONTROL','CONVEYOR GALLERY','RUSTLUNG DEPOT','COIL CHAMBER',
@@ -131,7 +133,8 @@
     if(room===0)list=[{id:'dock-beetle',kind:'beetle',x:194,y:166,w:16,h:18,hp:2,vx:-20,min:188,max:210,t:0}];
     if(room===1)list=[{id:'approach-beetle',kind:'beetle',x:268,y:166,w:16,h:18,hp:2,vx:26,min:220,max:302,t:0},{id:'approach-jelly',kind:'jelly',x:302,y:104,baseY:104,w:14,h:17,hp:2,vx:0,t:0}];
     if(room===4)list=[{id:'gantry-beetle',kind:'beetle',x:92,y:166,w:16,h:18,hp:2,vx:22,min:70,max:140,t:0},{id:'gantry-jelly',kind:'jelly',x:296,y:84,baseY:84,w:14,h:17,hp:2,vx:0,t:0}];
-    if(room===5&&!s.flags.boss)list=[{id:'guardian',kind:'boss',x:278,y:144,w:48,h:40,hp:14,maxHp:14,t:0,cycle:0,phase:'idle',relay:{x:140,y:52,w:32,h:16},relayOpen:false,sweep:null,enraged:false}];
+    // The base cannon should reach the alternating relay and return sweep before winning.
+    if(room===5&&!s.flags.boss)list=[{id:'guardian',kind:'boss',x:278,y:144,w:48,h:40,hp:26,maxHp:26,t:0,cycle:0,phase:'idle',relay:{x:140,y:52,w:32,h:16},relayOpen:false,sweep:null,enraged:false}];
     if(room===6&&!s.flags.accessClear&&!s.flags.drained)list=[{id:'access-beetle',kind:'drone',x:186,y:158,w:14,h:14,hp:2,vx:0,t:0},{id:'access-turret',kind:'turret',x:288,y:72,w:18,h:18,hp:3,t:0,phase:'idle'}];
     if(room===8)list=[{id:'gallery-skimmer',kind:'skimmer',x:230,y:100,baseX:230,baseY:100,w:24,h:14,hp:4,t:0,phase:'float'}];
     if(room===9&&!s.flags.depotClear)list=[{id:'depot-crusher',kind:'crusher',x:250,y:140,w:52,h:44,hp:18,maxHp:18,t:0,face:-1,phase:'idle'}];
@@ -300,7 +303,7 @@
         }
         if(near(p,COIL_CONSOLE,32)){
           if(s.coilSequence<3){s.coilTraceStartedAt=s.t;s.coilFaultUntil=0;say(s,'Test cycle restarted. Follow the current to each relay.');return;}
-          if(!s.flags.pulseCoil){s.flags.pulseCoil=true;s.events.push({type:'upgrade'});say(s,'PULSE COIL installed. Charged shots deal four damage and burst on impact.',8);}
+          if(!s.flags.pulseCoil){s.flags.pulseCoil=true;s.events.push({type:'upgrade'});say(s,'PULSE COIL installed. Charged rover shells deal four damage and burst on impact.',8);}
           else say(s,'Pulse Coil installed. Return through the lower-left hatch.');
         }
       }
@@ -449,12 +452,24 @@
   function fire(s,charged=false){
     listenToShot(s);
     const origin=muzzle(s),{dx,dy}=origin;
-    const w=charged?8:4,h=charged?6:4,speed=charged?260:225;
+    const pilot=s.mode!=='rover';
+    const weapon=pilot?SIDEARM:CANNON;
+    const round=charged?weapon.charged:weapon.standard;
+    const {w,h}=round;
+    const speed=charged?260:225;
+    const shockwave=!pilot&&charged&&s.flags.pulseCoil;
+    const damage=shockwave?4:round.damage;
     const x=origin.x-w/2,y=origin.y-h/2;
-    s.shots.push({x,y,w,h,vx:dx*speed,vy:dy*speed,life:1.7,enemy:false,charged,damage:charged?(s.flags.pulseCoil?4:3):1,shockwave:charged&&s.flags.pulseCoil});
-    s.shootCooldown=charged?(s.flags.cooling&&s.mode==='rover'?0.32:0.42):s.mode==='rover'?(s.flags.cooling?0.14:0.18):0.23;s.events.push({type:charged?'charge-shot':'shot',x:x+w/2,y:y+h/2,dx,dy});
+    s.shots.push({x,y,w,h,vx:dx*speed,vy:dy*speed,life:1.7,enemy:false,pilot,charged,damage,shockwave});
+    const cooled=!pilot&&s.flags.cooling;
+    s.shootCooldown=charged?(cooled ? 0.32 : 0.42):(cooled ? 0.14 : weapon.cycle);
+    s.events.push({type:charged?'charge-shot':'shot',x:origin.x,y:origin.y,dx,dy,pilot});
   }
-  function enemyShot(s,e,dx,dy,speed=90,conductive=false){const x=e.x+e.w/2,y=e.y+e.h/2;s.shots.push({x,y,w:5,h:5,vx:dx*speed,vy:dy*speed,life:4,enemy:true,conductive});s.events.push({type:'enemy-shot',x,y});}
+  function enemyShot(s,e,dx,dy,speed=90,conductive=false){
+    const x=e.x+e.w/2,y=e.y+e.h/2;
+    s.shots.push({x,y,w:5,h:5,vx:dx*speed,vy:dy*speed,life:4,enemy:true,conductive,kind:e.kind});
+    s.events.push({type:'enemy-shot',x,y,dx,dy,kind:e.kind,conductive});
+  }
   function updateRepeater(s,dt,deploy){
     if(deploy&&s.flags.repeater){
       const p=s.p;
@@ -495,7 +510,7 @@
     if(arc.t<1.1)return;
     const {x,y}=YARD.emitter,dx=arc.targetX-x,dy=arc.targetY-y,length=Math.hypot(dx,dy)||1;
     s.shots.push({x:x-2.5,y:y-2.5,w:5,h:5,vx:205*dx/length,vy:205*dy/length,life:3,enemy:true,arc:true,lured:arc.lured});
-    s.events.push({type:'arc-fire',x,y,lured:arc.lured});
+    s.events.push({type:'arc-fire',x,y,dx:dx/length,dy:dy/length,lured:arc.lured});
     arc.phase='cooldown';arc.t=0;
   }
   function fireJellyBolt(s,e){
@@ -583,8 +598,13 @@
       shot.damage*=2;e.interrupted=true;e.venting=false;
       s.events.push({type:'relay',x:e.x,y:e.y+24,interrupted:'warden'});return true;
     }
-    s.events.push({type:'impact',material:'metal',armor:true,charged:!!shot.charged,x:shot.x+shot.w/2,y:shot.y+shot.h/2,dx:Math.sign(shot.vx),dy:Math.sign(shot.vy)});
+    impact(s,shot,'metal',true);
     return false;
+  }
+  function impact(s,shot,material,armor=false){
+    s.events.push({type:'impact',x:shot.x+shot.w/2,y:shot.y+shot.h/2,
+      dx:Math.sign(shot.vx),dy:Math.sign(shot.vy),material,armor,charged:!!shot.charged,
+      pilot:!!shot.pilot,enemy:!!shot.enemy,arc:!!shot.arc,conductive:!!shot.conductive});
   }
   function updateGuardian(s,e,dt){
     const rhythm=s.signalRhythm;
@@ -703,9 +723,9 @@
     function burst(shot,target){
       if(!shot.shockwave)return;
       const x=shot.x+shot.w/2,y=shot.y+shot.h/2,radius=26;
-      s.events.push({type:'shockwave',x,y,radius});
+      s.events.push({type:'shockwave',x,y,radius,pilot:false});
       for(const e of s.enemies)if(e!==target&&e.kind!=='boss'&&e.kind!=='crusher'&&e.kind!=='warden'&&e.kind!=='bellback'&&e.hp>0&&Math.hypot(e.x+e.w/2-x,e.y+e.h/2-y)<=radius){
-        e.hp-=2;e.hitTimer=0.12;s.events.push({type:'hit',x:e.x+e.w/2,y:e.y+e.h/2,damage:2,kind:e.kind,material:e.kind==='jelly'?'organic':'metal',charged:true,splash:true});
+        e.hp-=2;e.hitTimer=0.12;s.events.push({type:'hit',x:e.x+e.w/2,y:e.y+e.h/2,damage:2,kind:e.kind,material:e.kind==='jelly'?'organic':'metal',charged:true,splash:true,pilot:false});
       }
     }
     for(const shot of s.shots){
@@ -718,7 +738,7 @@
           const x=YARD.coupler.x+8,y=YARD.coupler.y+12;
           s.events.push({type:'yard-break',x,y},{type:'upgrade',id:'yard-coupler',x,y});
           say(s,'Coupler blown. The right shutter just lifted.',6);
-        }else s.events.push({type:'impact',material:'metal',x:shot.x+2,y:shot.y+2,dx:Math.sign(shot.vx),dy:Math.sign(shot.vy),enemy:!!shot.enemy});
+        }else impact(s,shot,'metal');
         continue;
       }
       const surface=shot.life>0?blocks.find(b=>overlap(shot,b)):null;
@@ -729,7 +749,7 @@
           if(!s.puddle){s.puddle={x:strikeX,age:0};s.events.push({type:'puddle-charge',x:strikeX,y:FLOOR});}
           continue;
         }
-        s.events.push({type:'impact',x:shot.x+shot.w/2,y:shot.y+shot.h/2,dx:Math.sign(shot.vx),dy:Math.sign(shot.vy),material:surface.metal||isInterior(s.room)?'metal':'masonry',charged:!!shot.charged,enemy:!!shot.enemy});
+        impact(s,shot,surface.metal||isInterior(s.room)?'metal':'masonry');
         burst(shot);
       }
       if(shot.life<=0)continue;
@@ -740,12 +760,12 @@
         shot.life=0;
         const x=shot.x+shot.w/2,y=shot.y+shot.h/2,dx=Math.sign(shot.vx),dy=Math.sign(shot.vy);
         if(e.kind==='bellback'||e.kind==='boss'&&!(relayContact&&e.relayOpen)){
-          s.events.push({type:'impact',x,y,dx,dy,material:'metal',charged:!!shot.charged,enemy:false});
+          impact(s,shot,'metal',true);
           burst(shot,e);break;
         }
         if((e.kind==='crusher'||e.kind==='warden')&&!hitOptionalBoss(s,e,shot)){burst(shot,e);break;}
         e.hp-=shot.damage||1;e.hitTimer=0.12;
-        s.events.push({type:'hit',x,y,dx,dy,damage:shot.damage||1,kind:e.kind,material:e.kind==='jelly'?'organic':'metal',charged:!!shot.charged});
+        s.events.push({type:'hit',x,y,dx,dy,damage:shot.damage||1,kind:e.kind,material:e.kind==='jelly'?'organic':'metal',charged:!!shot.charged,pilot:!!shot.pilot});
         burst(shot,e);break;
       }
     }

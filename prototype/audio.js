@@ -8,9 +8,16 @@
   const sourceScript=typeof document!=='undefined'&&document.currentScript?document.currentScript.src:'';
   const sampleBase=sourceScript?new URL('../audio/runtime/',sourceScript).href:'audio/runtime/';
   const SAMPLE_FILES={cannon:'laserLarge_000.ogg',charged:'laserLarge_003.ogg',pilot:'laserRetro_000.ogg',metal:'impactMetal_000.ogg',destroy:'explosionCrunch_000.ogg',board:'doorOpen_000.ogg',relay:'computerNoise_000.ogg'};
-  const SAMPLE_CUES={cannon:{duration:.12,gain:.28},charged:{duration:.32,gain:.42},pilot:{duration:.105,gain:.18},metal:{duration:.105,gain:.24},destroy:{duration:.36,gain:.4},board:{duration:.22,gain:.2},relay:{duration:.18,gain:.18}};
+  const SAMPLE_CUES={cannon:{duration:.12,gain:.28},charged:{duration:.32,gain:.42},pilot:{duration:.105,gain:.115},metal:{duration:.105,gain:.24},destroy:{duration:.36,gain:.4},board:{duration:.22,gain:.2},relay:{duration:.18,gain:.18}};
   const assets=Object.fromEntries(Object.entries(SAMPLE_FILES).map(([key,file])=>[key,'audio/runtime/'+file]));
-  function sampleFor(event){const e=typeof event==='string'?{type:event}:event||{};if(e.type==='shot')return e.pilot?'pilot':'cannon';if(e.type==='charge-shot')return'charged';if((e.type==='impact'||e.type==='hit')&&(e.material==='metal'||e.armor))return'metal';if(e.type==='destroy'||e.type==='death')return'destroy';return e.type==='board'||e.type==='relay'?e.type:null;}
+  function sampleFor(event){
+    const e=typeof event==='string'?{type:event}:event||{};
+    if(e.type==='shot')return e.pilot?'pilot':'cannon';
+    if(e.type==='charge-shot')return e.pilot?'pilot':'charged';
+    if((e.type==='impact'||e.type==='hit')&&(e.material==='metal'||e.armor))return'metal';
+    if(e.type==='death'||(e.type==='destroy'&&e.material!=='organic'))return'destroy';
+    return e.type==='board'||e.type==='relay'?e.type:null;
+  }
   async function loadSamples(ctx,options={}){
     const buffers={},failed=[];
     const localFile=!options.sampleBase&&typeof location!=='undefined'&&location.protocol==='file:';
@@ -66,23 +73,52 @@
       sources.push(source);remaining++;source.onended=()=>{if(--remaining===0)dispose();};source.start(at);source.stop(at+duration+.01);longest=Math.max(longest,delay+duration);
     }
     const sample=sampleFor(e),buffer=sampleBuffers&&sampleBuffers[sample];
+    // Let a glancing hit ring, and give a penetrating hit a short, damped knock.
+    // These tails play with either the decoded samples or the synthesized attack.
+    if(e.armor&&type==='impact'){
+      layer('sine',1880,1540,.11,.075,.014,'bandpass',1720);
+      layer('noise',0,0,.025,.055,.07,'bandpass',2700);
+    }else if(type==='hit'&&e.material==='metal'){
+      layer('triangle',e.charged?200:310,95,e.charged?.12:.07,.10,.009,'lowpass',980);
+    }else if(type==='destroy'&&e.material==='metal'){
+      const heavy=e.size>=30;
+      layer('noise',0,0,.044,.14,heavy?.11:.065,'bandpass',1900);
+      layer('sine',heavy?380:810,heavy?210:580,.09,.09,heavy?.20:.115,'lowpass',1700);
+      if(heavy)layer('triangle',82,32,.30,.19,.035,'lowpass',350);
+    }
+    if(type==='charge-shot'&&e.pilot)layer('sine',870,460,.09,.09,.018,'lowpass',1800);
     if(buffer){
       const cue=SAMPLE_CUES[sample],duration=Math.min(cue.duration,buffer.duration),source=ctx.createBufferSource(),gain=ctx.createGain();
+      const level = type === 'charge-shot' && e.pilot ? .145 : cue.gain;
       source.buffer=buffer;source.connect(gain);gain.connect(pan);nodes.push(source,gain);sources.push(source);envelopes.push(gain);
-      gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(cue.gain,start+Math.min(.003,duration/4));gain.gain.setValueAtTime(cue.gain,start+Math.max(duration/2,duration-.025));gain.gain.linearRampToValueAtTime(0,start+duration);
+      gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(level,start+Math.min(.003,duration/4));gain.gain.setValueAtTime(level,start+Math.max(duration/2,duration-.025));gain.gain.linearRampToValueAtTime(0,start+duration);
       remaining++;source.onended=()=>{if(--remaining===0)dispose();};source.start(start,0,duration);
-      if(type==='shot'&&!e.pilot)layer('sine',115,50,.09,.12,0,'lowpass',450);
-      if(type==='charge-shot')layer('triangle',155,44,.17,.16,.008,'lowpass',740);
+      if(type==='shot'&&!e.pilot){
+        layer('sine',132,46,.11,.22,0,'lowpass',550);
+        layer('noise',0,0,.025,.09,.058,'bandpass',1100);
+      }
+      if(type==='charge-shot'&&!e.pilot){
+        layer('triangle',155,44,.19,.19,.008,'lowpass',740);
+        layer('noise',0,0,.067,.13,.09,'bandpass',890);
+      }
       voice.duration=Math.max(duration,longest);voice.sample=sample;if(active)active.add(voice);return voice;
     }
     switch(type){
       case'shot':
+      case'charge-shot':
+        if(e.pilot){
+          layer('triangle',1080,390,.056,.13,0,'lowpass',2400);
+          layer('noise',0,0,.014,.08,0,'bandpass',3000);
+          break;
+        }
+        if(type==='charge-shot'){
+          layer('noise',0,0,.038,.27,0,'bandpass',1900);layer('sine',124,39,.26,.54,0,'lowpass',540);
+          layer('triangle',186,65,.18,.22,.006,'lowpass',1100);layer('noise',0,0,.17,.2,.012,'lowpass',1400);
+          if(e.coil)layer('sine',440,165,.11,.08,.026,'lowpass',1500);
+          break;
+        }
         layer('noise',0,0,.018,.18,0,'bandpass',2200);layer('sine',158,68,.105,.34,0,'lowpass',650);
         layer('triangle',112,58,.085,.15,.004,'lowpass',850);layer('noise',0,0,.055,.09,.009,'lowpass',1500);layer('sine',330,285,.045,.055,.042,'lowpass',950);break;
-      case'charge-shot':
-        layer('noise',0,0,.038,.27,0,'bandpass',1900);layer('sine',124,39,.26,.54,0,'lowpass',540);
-        layer('triangle',186,65,.18,.22,.006,'lowpass',1100);layer('noise',0,0,.17,.2,.012,'lowpass',1400);
-        if(e.coil)layer('sine',440,165,.11,.08,.026,'lowpass',1500);break;
       case'charge':{
         const hum=createChargeHum(ctx,pan,start);for(let i=0;i<=12;i++)hum.set(i/12,start+i*.05);hum.stop(start+.67);
         sources.push(...hum.sources);nodes.push(...hum.nodes);envelopes.push(...hum.envelopes);remaining+=hum.sources.length;
@@ -90,7 +126,17 @@
         layer('sine',660,660,.065,.055,.6,'lowpass',1700);layer('noise',0,0,.018,.065,.6,'bandpass',1800);longest=.72;break;
       }
       case'charge-ready':layer('sine',660,660,.065,.055,0,'lowpass',1700);layer('sine',990,990,.045,.018,.012,'lowpass',1800);layer('noise',0,0,.018,.065,0,'bandpass',1800);break;
-      case'enemy-shot':layer('triangle',265,170,.11,.09,0,'lowpass',1000);layer('sine',530,340,.075,.035,0,'lowpass',1500);layer('noise',0,0,.024,.055,0,'bandpass',1000);break;
+      case'enemy-shot':
+        if(e.conductive){
+          layer('sawtooth',610,205,.085,.10,0,'bandpass',1320);
+          layer('noise',0,0,.04,.10,.026,'bandpass',2610);
+        }else if(e.kind==='warden'||e.kind==='crusher'){
+          layer('triangle',188,60,.16,.16,0,'lowpass',800);
+          layer('noise',0,0,.09,.12,.014,'bandpass',720);
+        }else{
+          layer('triangle',265,170,.11,.09,0,'lowpass',1000);layer('sine',530,340,.075,.035,0,'lowpass',1500);layer('noise',0,0,.024,.055,0,'bandpass',1000);
+        }
+        break;
       case'impact':
         if(e.material==='metal'){layer('noise',0,0,.022,.14,0,'bandpass',2400);layer('sine',1350,1220,.075,.055,0,'lowpass',2800);layer('sine',2080,1870,.048,.023,.003,'lowpass',3000);}
         else if(e.material==='organic'){layer('noise',0,0,.09,.17,0,'lowpass',650);layer('sine',145,88,.075,.12,0,'lowpass',500);}
@@ -100,10 +146,30 @@
         if(armor){layer('noise',0,0,.024,.17,0,'bandpass',1850);layer('sine',1080,990,.075,.07,0,'lowpass',2400);layer('triangle',160,84,.07,.1,0,'lowpass',700);}
         else{layer('noise',0,0,.095,.21,0,'lowpass',680);layer('sine',158,83,.08,.16,0,'lowpass',500);layer('noise',0,0,.025,.08,.008,'bandpass',1250);}break;
       }
-      case'destroy':case'death':layer('noise',0,0,.29,.35,0,'lowpass',1450);layer('sine',110,30,.32,.46,0,'lowpass',500);layer('noise',0,0,.13,.13,.03,'bandpass',2400);layer('triangle',210,62,.15,.09,.018,'lowpass',1100);break;
+      case'destroy':case'death':
+        if(type==='destroy'&&e.material==='organic'){
+          layer('noise',0,0,.18,.21,0,'lowpass',900);
+          layer('sine',215,65,.12,.20,0,'lowpass',680);
+          layer('sine',390,160,.075,.09,.065,'lowpass',900);
+          break;
+        }
+        layer('noise',0,0,.29,.35,0,'lowpass',1450);layer('sine',110,30,.32,.46,0,'lowpass',500);layer('noise',0,0,.13,.13,.03,'bandpass',2400);layer('triangle',210,62,.15,.09,.018,'lowpass',1100);break;
       case'shockwave':layer('sine',88,28,.235,.32,0,'lowpass',400);layer('noise',0,0,.17,.18,0,'bandpass',550);break;
       case'hurt':layer('triangle',138,70,.12,.15,0,'lowpass',900);layer('noise',0,0,.085,.16,0,'bandpass',800);layer('sine',76,57,.11,.13,.015,'lowpass',400);break;
-      case'jump':layer('triangle',92,185,.095,.11,0,'lowpass',850);layer('noise',0,0,.048,.055,0,'lowpass',650);break;
+      case'jump':
+        if(e.magnetic){
+          layer('triangle',340,760,.078,.095,0,'bandpass',1100);
+          layer('noise',0,0,.036,.105,.008,'bandpass',2250);
+        }else if(e.pilot){
+          layer('noise',0,0,.048,.105,0,'bandpass',1050);
+          layer('sine',175,95,.045,.085,0,'lowpass',650);
+        }else{
+          layer('triangle',92,185,.095,.11,0,'lowpass',850);
+          layer('noise',0,0,.048,.075,0,'lowpass',650);
+          layer('triangle',180,90,.047,.065,.032,'lowpass',820);
+        }
+        if(e.pool&&e.x>=e.pool.left&&e.x<=e.pool.right)layer('noise',0,0,.13,.14,.012,'bandpass',1600);
+        break;
 
       case 'step':
       case 'tread': {

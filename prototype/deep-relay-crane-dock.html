@@ -288,7 +288,7 @@ button:disabled{opacity:.45;cursor:auto}
     for(let i=7;i<length-2;i+=22){box(c,i,-radius-1,3,2*radius+2,'#37484b');box(c,i,-radius-1,1,2*radius+1,'#7d887a');}
     c.restore();
   }
-  function distant(c,cx,cy,zoom){
+  function distant(c,cx,cy,zoom,t){
     box(c,0,0,VW,VH,gradient(c,0,0,0,VH,[[0,'#273947'],[.33,'#426468'],[.72,'#648b83'],[1,'#8a9989']]));
     c.save();c.scale(zoom,zoom);c.translate(-round(cx*.18),-round(cy*.14));
     face(c,[[-10,132],[38,102],[72,115],[114,70],[150,88],[189,64],[221,97],[257,82],[312,119],[358,76],[396,97],[433,66],[484,100],[545,84],[610,112],[610,270],[-10,270]],'#49686c');
@@ -300,6 +300,21 @@ button:disabled{opacity:.45;cursor:auto}
     // Cast-steel viaduct beyond the cavern mouth; nearer arches move on their own plane.
     for(let i=-1;i<10;i++){const x=i*71;arch(c,x+35,163,34,27,'#344e59',5);box(c,x-2,160,4,85,'#344e59');}
     box(c,-10,131,660,5,'#3b5963');bar(c,-10,130,625,130,'#72908c');
+    // Ore cars cross the far viaduct behind the stationary yard cranes.
+    const engine=(t*12+134)%790-36;
+    for(let car=0;car<4;car++){
+      const x=engine-car*23;
+      if(x< -24||x>650)continue;
+      box(c,x,126,21,2,'#344c56');
+      box(c,x+3,128,3,2,'#2e454e');box(c,x+15,128,3,2,'#2e454e');
+      if(car===0){
+        box(c,x+2,119,8,7,'#3e565d');box(c,x+5,120,4,3,'#a3aba0');
+        box(c,x+10,123,10,3,'#456065');box(c,x+20,124,1,1,'#e2bf89');
+      }else{
+        face(c,[[x,121],[x+19,121],[x+17,126],[x+3,126]],'#526360');
+        bar(c,x,121,x+19,121,'#72827a');
+      }
+    }
     c.restore();
     c.save();c.scale(zoom,zoom);c.translate(-round(cx*.45),-round(cy*.35));
     for(let i=0;i<12;i++){const x=i*78-25;bar(c,x,33,x+79,70,'#405e62',1);bar(c,x+1,34,x+2,265,'#314f59',4);bar(c,x-1,64,x+7,69,'#87978a');}
@@ -627,6 +642,56 @@ button:disabled{opacity:.45;cursor:auto}
       box(c,x1,y,4+tw,.45,'rgba(181,215,200,'+n+')');
     }
   }
+  function leaks(c,t,left,right){
+    for(const [x,y] of [[263,297],[435,336],[648,336]]){
+      if(x<left-12||x>right+12)continue;
+      const cycle=(t*.72+x*.021)%1;
+      if(cycle<.7){
+        const fall=cycle/.7, tip=y+(391-y)*fall*fall;
+        bar(c,x,tip-1-fall*3,x,tip,'rgba(164,215,217,.63)',.75);
+      }else{
+        const spread=(cycle-.7)/.3;
+        ring(c,x,391,.6+spread*8,.35+spread*.9,'rgba(170,224,214,'+(.53*(1-spread))+')',.65);
+      }
+      const light=.65+.35*Math.sin(t*2+x);
+      for(let i=0;i<3;i++)box(c,x-5-i*1.5,393+i*2,9+i*2,.6,'rgba(167,200,173,'+(light*(.25-i*.06))+')');
+    }
+  }
+  function shaftEffects(c,state,t){
+    const on=state.flags.magnet;
+    if(on){
+      // The pressure relief vents point away from the reachable deck.
+      for(let i=0;i<6;i++){
+        const life=(t*.55+i/6)%1;
+        const x=986+life*12+Math.sin(life*6+i)*life*3,y=329-life*23;
+        oval(c,x,y,1+life*6,1.3+life*3.5,'rgba(177,211,201,'+(.17*Math.sin(life*Math.PI))+')');
+      }
+    }
+    // Contact lights follow the rail up to its curved lip when the pump has power.
+    for(let i=0;i<9;i++){
+      const y=375-i*19,phase=(t*.7+1-i/9)%1;
+      const lit=on&&phase<.27;
+      box(c,1059,y-1,2,3,lit?'#a1f1d4':on?'#5d9d94':'#576365');
+      if(lit)halo(c,1060,y,5,'rgba(107,229,196,.23)');
+    }
+  }
+  function drawBursts(c,bursts,t){
+    for(const burst of bursts){
+      const age=t-burst.at,life=age/burst.duration;
+      if(life<0||life>=1)continue;
+      c.save();c.globalAlpha=1-life;
+      for(let i=0;i<burst.count;i++){
+        const seed=hash(i,burst.seed),vx=((seed%61)-30)*burst.spread;
+        const vy=-(12+(seed>>>9)%38);
+        const x=burst.x+vx*age,y=burst.y+(vy+burst.gravity*age*.5)*age;
+        if(burst.gravity>0 && y>burst.y+1)continue;
+        if(burst.dust)oval(c,x,y,1+life*3,.75+life*1.7,burst.ink);
+        else bar(c,x-vx*.027,y-(vy+burst.gravity*age)*.027,x,y,burst.ink,.85);
+      }
+      if(burst.pulse)ring(c,burst.x,burst.y,2+life*19,1+life*10,burst.ink,1.2-life*.7);
+      c.restore();
+    }
+  }
   function foreground(c,cx,cy,zoom){
     c.save();c.scale(zoom,zoom);c.translate(-round(cx*1.08),-round(cy*1.025));
     // Short suspended details at the edges of the view leave both walking decks clear.
@@ -661,12 +726,16 @@ button:disabled{opacity:.45;cursor:auto}
     const cx=state.camera.x,cy=state.camera.y,zoom=state.camera.zoom||1,t=state.time||0;
     const sx=c.canvas.width/VW,sy=c.canvas.height/VH;
     c.save();c.setTransform(sx,0,0,sy,0,0);c.imageSmoothingEnabled=false;
-    distant(c,cx,cy,zoom);
+    const visualTime=options.reducedMotion?0:t;
+    distant(c,cx,cy,zoom,visualTime);
     c.save();c.scale(zoom,zoom);c.translate(-cx,-cy);
     shaftRecess(c);pump(c,t,state.flags.magnet);
     if(!backing)backing=makeBacking();
     if(backing)c.drawImage(backing,0,0,W,H);else drawStatic(c);
     sorter(c,state);serviceLift(c,state);reward(c,state.flags.shortcut,t);water(c,t,cx,zoom);
+    leaks(c,visualTime,cx,cx+VW/zoom);
+    if(cx+VW/zoom>964)shaftEffects(c,state,visualTime);
+    if(options.bursts)drawBursts(c,options.bursts,t);
     lamp(c,953,364,state.flags.magnet);box(c,950,370,3,1.5,state.flags.magnet?'#b6e0b7':'#f0b479');
     const p=state.p;
     if(p.onGround&&!p.climbing)oval(c,p.x+p.w/2,p.y+p.h+.15,p.w*.45,1.2,'rgba(12,29,34,.35)');
@@ -720,6 +789,11 @@ button:disabled{opacity:.45;cursor:auto}
   let feedbackTime = 0;
   let synth = null;
   let sound = false;
+  let noiseBuffer = null;
+  let nextContact = 0;
+  let nextPumpStroke = 0;
+  const bursts = [];
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   let lastPadPause = false;
   let padWatch = null;
   const controls = ['left','right','up','down','jump','action'];
@@ -736,10 +810,10 @@ button:disabled{opacity:.45;cursor:auto}
     say(feedbackTime > 0 ? feedback : model.prompt(state) || 'Crane Dock');
   }
   const tones = {
-    jump:[[95,.085,56,.045]], land:[[76,.11,38,.065]],
-    climb:[[130,.065,87,.025]], power:[[130.8,.3,130.8,.08],[196,.4,196,.055],[261.6,.42,261.6,.042]],
+    jump:[[120,.08,54,.05],[285,.07,185,.015]], land:[[76,.11,38,.065]],
+    climb:[[240,.055,106,.042],[380,.08,136,.022]], power:[[130.8,.3,130.8,.08],[196,.4,196,.055],[261.6,.42,261.6,.042]],
     shortcut:[[155,.16,72,.065],[88,1.65,49,.045]],
-    sorterBell:[[640,.19,630,.047],[962,.31,949,.024]],
+    sorterBell:[[640,.38,638,.047],[1064,.29,1056,.021],[1692,.12,1681,.014]],
     liftDock:[[71,.18,38,.09],[142,.28,91,.035]],
     serviceCoil:[[196,.20,196,.065],[246.94,.24,246.94,.052],[293.66,.48,293.66,.042]]
   };
@@ -748,8 +822,71 @@ button:disabled{opacity:.45;cursor:auto}
     liftDock:'Service lift locked into position',
     serviceCoil:'Suspension coil fitted. Your rover can jump higher.'
   };
+  function surface(){
+    const p=state.p,x=p.x+p.w/2;
+    if(p.y+p.h<391)return 'metal';
+    if(x>=292&&x<362||x>=500&&x<570||x>=758)return 'metal';
+    return 'wet';
+  }
+  function burst(x,y,kind){
+    if(reducedMotion?.matches)return;
+    const ink={spray:'#b7e0df',dust:'rgba(182,169,137,.55)',arc:'#aae8d4',brass:'#e0b879'}[kind];
+    const arc=kind==='arc',dust=kind==='dust';
+    if(bursts.length>=12)bursts.shift();
+    bursts.push({x,y,at:state.time,ink,dust,pulse:arc,seed:Math.floor(state.time*127),
+      duration:arc?.55:.39,count:arc?11:dust?4:6,spread:arc?1.5:.7,gravity:arc?28:116});
+  }
+  function eventEffect(name){
+    const p=state.p,x=p.x+p.w/2,feet=p.y+p.h;
+    switch(name){
+      case 'land':case 'jump':burst(x,feet,surface()==='wet'?'spray':'dust');break;
+      case 'climb':if(p.climbing==='wall')burst(1056,p.y+p.h/2,'arc');break;
+      case 'power':burst(950,369,'arc');break;
+      case 'shortcut':burst(141,196,'brass');break;
+      case 'liftDock':burst(195,state.liftY,'brass');burst(250,state.liftY,'brass');break;
+      case 'serviceCoil':burst(x,p.y+4,'arc');break;
+      case 'sorterBell':burst(model.landmarks.sorterBell.x,235,'brass');break;
+    }
+  }
+  function scrape(hz,sec,volume){
+    if(!sound||synth?.state!=='running')return;
+    if(!noiseBuffer){
+      noiseBuffer=synth.createBuffer(1,Math.ceil(synth.sampleRate*.3),synth.sampleRate);
+      const samples=noiseBuffer.getChannelData(0);
+      for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
+    }
+    const source=synth.createBufferSource(),filter=synth.createBiquadFilter(),gain=synth.createGain();
+    const at=synth.currentTime;
+    source.buffer=noiseBuffer;filter.type='bandpass';filter.Q.value=.8;
+    filter.frequency.setValueAtTime(hz,at);filter.frequency.exponentialRampToValueAtTime(hz*.42,at+sec);
+    gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(volume,at+.008);
+    gain.gain.exponentialRampToValueAtTime(.0001,at+sec);
+    source.connect(filter);filter.connect(gain);gain.connect(synth.destination);
+    source.onended=()=>{source.disconnect();filter.disconnect();gain.disconnect();};source.start(at);source.stop(at+sec);
+  }
+  function workingDock(){
+    const p=state.p;
+    while(bursts.length&&state.time-bursts[0].at>.56)bursts.shift();
+    if(state.time>=nextContact){
+      if(p.climbing==='wall'&&Math.abs(p.vy)>10){
+        burst(1056,p.y+p.h/2,'arc');scrape(1820,.047,.026);nextContact=state.time+.31;
+      }else if(p.onGround&&Math.abs(p.vx)>55){
+        const wet=surface()==='wet';
+        if(wet)burst(p.x+(p.vx>0?4:p.w-4),p.y+p.h,'spray');
+        scrape(wet?870:1450,wet?.055:.037,wet?.025:.018);
+        nextContact=state.time+Math.max(.20,33/Math.abs(p.vx));
+      }
+    }
+    const distance=Math.abs(948-p.x-p.w/2);
+    if(sound&&state.flags.magnet&&distance<162&&state.time>=nextPumpStroke){
+      scrape(225,.23,.046*(1-distance/162));nextPumpStroke=state.time+1.46;
+    }
+  }
   function cue(name) {
     if (!sound || !synth || synth.state !== 'running') return;
+    if(name==='land')scrape(surface()==='wet'?1280:2600,.13,.105);
+    if(name==='liftDock'||name==='shortcut')scrape(1250,.18,.10);
+    if(name==='power'||name==='climb')scrape(2050,.09,.055);
     const notes = tones[name] || [];
     notes.forEach(([hz,sec,end,volume],i) => {
       const osc=synth.createOscillator(),gain=synth.createGain(),at=synth.currentTime+i*.085;
@@ -830,8 +967,9 @@ button:disabled{opacity:.45;cursor:auto}
       for(const action of pendingTap)tapped[action]=true;
       pendingTap.clear();
       model.step(state,tapped,1/60);bank-=1/60;
+      workingDock();
       if(state.event){
-        cue(state.event);
+        cue(state.event);eventEffect(state.event);
         if(messages[state.event]){
           if(state.event!=='liftDock')remember();
           feedback=messages[state.event];feedbackTime=state.event==='serviceCoil'?3.5:1.8;
@@ -839,7 +977,7 @@ button:disabled{opacity:.45;cursor:auto}
       }
       feedbackTime=Math.max(0,feedbackTime-1/60);
     }
-    paint.draw(context,state);updateStatus();
+    paint.draw(context,state,{bursts,reducedMotion:reducedMotion?.matches});updateStatus();
     if(active)frame=requestAnimationFrame(draw);
   }
   window.addEventListener('keydown',e=>{

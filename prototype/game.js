@@ -139,7 +139,7 @@
   window.addEventListener('blur',()=>{if(started){state.paused=true;clearInput();syncMusic();}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){state.paused=true;clearInput();syncMusic();}});
   document.getElementById('pause').onclick=()=>{if(state.paused)resumeGame();else {clearInput();state.paused=true;canvas.focus({preventScroll:true});syncMusic();}};
-  document.getElementById('restart').onclick=()=>{state=C.createGame();loadedSave=false;if(weaponFX)weaponFX.clear();if(audioEngine)audioEngine.clear();recoil=landing=roomFade=shake=contactDistance=0;keys.clear();pressed.clear();saveProgress();resumeGame();};
+  document.getElementById('restart').onclick=()=>{state=C.createGame();loadedSave=false;if(weaponFX)weaponFX.clear();if(audioEngine)audioEngine.clear();clearWorldFeedback();recoil=landing=roomFade=shake=0;keys.clear();pressed.clear();saveProgress();resumeGame();};
 
   const fullButton=document.getElementById('fullscreen'),shell=canvas.closest('.game-shell');
   function fullLabel(){fullButton.textContent=document.fullscreenElement===shell||shell.classList.contains('expanded-player')?'Exit fullscreen':'Fullscreen';}
@@ -315,7 +315,24 @@
   }
   function enemy(e){
     if(e.kind==='bellback'){bellback(e);return;}
-    if(e.kind==='skimmer'&&e.phase==='tell'){const x=(e.targetX||e.x)+e.w/2;for(let y=e.y+e.h+4;y<181;y+=8)r(x,y,1,3,'#a38058');r(x-6,181,13,1,palette.ochre);}
+    if(e.kind==='skimmer'&&e.phase==='tell'){
+      const x=(e.targetX??e.x)+e.w/2, progress=Math.min(1,Math.max(0,(e.t%3.6-1.8)/.65));
+      const gap=motionPreference?.matches?6:12-7*progress;
+      for(let y=e.y+e.h+4;y<C.FLOOR-8;y+=9)r(x,y,1,2,'#aa8567');
+      for(const side of [-1,1]){
+        const tip=x+side*gap;
+        line(tip+side*4,C.FLOOR-7,tip,C.FLOOR-4,'#f1bf81');
+        r(tip-1,C.FLOOR-4,3,1,'#ffe2a1');
+      }
+    }
+    if(e.kind==='crusher'&&e.phase==='tell'){
+      const nose=e.face>0?e.x+e.w:e.x;
+      for(let i=0;i<3;i++){
+        const x=nose+e.face*(8+i*7);
+        line(x-e.face*3,C.FLOOR-7,x,C.FLOOR-5,'#e1a471');
+        line(x,C.FLOOR-5,x-e.face*3,C.FLOOR-3,'#d69165');
+      }
+    }
     if(S)S.drawEnemy(ctx,e,{time:state.t});else r(e.x,e.y,e.w,e.h,palette.pink);
     if(e.stunUntil>state.t)stunSparks(e,state.t);
     if(e.kind==='boss'&&e.relay)receiverLamp(e.x+e.w/2,e.y+4,e.fireTell,true);
@@ -334,6 +351,32 @@
       r(x-3+sweep,y-1,2,2,'#e0f7d9');
     }
     text('BEACON',x-11,y-14,active?palette.mint:'#c6ab87',6);
+  }
+  // Signal chips broadcast from their aerial. A repair cell carries a cross that
+  // loses one lit bar at a time during its final three seconds on the ground.
+  function drawCollectibles(s){
+    if(!S)return;
+    for(const signal of C.SIGNALS){
+      if(signal.room!==s.room||s.signals.includes(signal.id))continue;
+      const x=signal.x+signal.w/2,y=signal.y+1;
+      const phase=motionPreference?.matches ? .28 : (s.t*.7+signal.x*.03)%1;
+      ctx.save();ctx.globalAlpha=.65*(1-phase);
+      for(const side of [-1,1]){
+        const offset=side*(5+phase*5);
+        line(x+offset-side*2,y-3,x+offset,y-1,'#a4dfd7');
+        line(x+offset,y-1,x+offset-side,y+2,'#86c4c2');
+      }
+      ctx.restore();S.drawSignal(ctx,signal,s.t);
+    }
+    for(const item of s.pickups){
+      if(item.room!==undefined&&item.room!==s.room)continue;
+      const x=item.x+item.w/2,y=item.y-6;
+      r(x-2,y,5,1,'#bbdbae');r(x,y-2,1,5,'#d2edc5');
+      if(item.life<3){
+        for(let i=0;i<3;i++)r(x-4+i*3,item.y+item.h+1,2,1,i<Math.ceil(item.life)?'#e5be81':'#4c5654');
+      }
+      S.drawPickup(ctx,item,s.t);
+    }
   }
   function arrow(label,x,y,color=palette.mint){text(label,x,y,color,6);}
   function hatch(x,y,label){
@@ -710,6 +753,7 @@
   }
   function soundingRooms(s){
     if(s.room===26){
+      beacon(42,146,s.checkpoint===26);
       const b=C.SOUNDING.track;
       for(const x of [b.x,b.x+b.w-2]){
         r(x,b.y-9,2,9,'#766558');r(x-1,b.y-10,4,3,'#c5a97c');r(x-1,b.y-9,1,2,'#6d665e');
@@ -789,6 +833,7 @@
     }
     if(s.room===9){
       text('RUSTLUNG / SLAG PRESS',120,35,'#c49a66',7);arrow('< CONVEYORS',7,170,palette.ochre);
+      if(s.flags.depotClear)beacon(100,146,s.checkpoint===9);
       const b=C.DEPOT_HATCH||{x:318,y:160,w:24,h:24};hatch(b.x,b.y,s.flags.depotClear?'COILS [E]':'PRESS LOCK');
       for(const x of [9,372]){
         r(x,150,3,34,'#3e4848');
@@ -1127,6 +1172,87 @@
     return s.room===1&&!s.flags.drained&&Math.abs(y-C.FLOOR)<2?C.APPROACH_PUDDLE:null;
   }
 
+  const contactMarks=[], interactionCues=[];
+  let nextBoot=1;
+  function clearWorldFeedback(){
+    contactMarks.length=interactionCues.length=0;
+    contactDistance=0;nextBoot=1;
+  }
+  function rememberEffect(list,effect,time,duration){
+    for(let i=list.length-1;i>=0;i--)if(list[i].until<=time)list.splice(i,1);
+    if(list.length>=24)list.shift();
+    list.push({...effect,start:time,until:time+duration});
+  }
+  function drawContacts(s){
+    ctx.save();
+    for(const mark of contactMarks){
+      const progress=(s.t-mark.start)/(mark.until-mark.start);
+      if(progress<0||progress>=1)continue;
+      ctx.globalAlpha=(1-progress)*.8;
+      if(mark.wall){
+        const spread=motionPreference?.matches?0:progress*5;
+        for(const offset of [-2,2]){
+          const x=mark.x-mark.wall*spread,y=mark.y+offset+progress*4;
+          line(x,y,x-mark.wall*2,y+offset*.5,'#91dedc');
+        }
+      }else if(mark.overhead){
+        ctx.save();ctx.translate(mark.x,mark.y);ctx.rotate(mark.angle);
+        ctx.fillStyle='#91a395';ctx.fillRect(-2,-1,2,1.5);ctx.fillRect(1,-1,1,1.5);ctx.restore();
+      }else{
+        ctx.fillStyle=mark.wet?'#91c8c5':mark.metal?'#a4a597':'#887f67';
+        for(let i=0;i<(mark.pilot?1:3);i++){
+          const x=Math.round(mark.x)+i*2;
+          if(x>=mark.left&&x+2<=mark.right)ctx.fillRect(x,Math.round(mark.y)+(mark.wet?0:1),2,1);
+        }
+      }
+    }
+    ctx.restore();
+  }
+  const cueDurations={checkpoint:.9,signal:.75,repair:.65,upgrade:.8,'health-upgrade':.8,
+    relay:.45,'receiver-pulse':.35,'repeater-pulse':.35,board:.36};
+  function recordCue(effect,s){
+    if(effect.type==='room'||effect.type==='death'){clearWorldFeedback();return;}
+    const duration=cueDurations[effect.type];
+    if(!duration)return;
+    let {x,y}=effect;
+    if(effect.type==='checkpoint'&&C.BEACONS[s.checkpoint]){
+      const mast=C.BEACONS[s.checkpoint];x=mast.x+3;y=mast.y+1;
+    }
+    rememberEffect(interactionCues,{type:effect.type,x,y},s.t,duration);
+  }
+  function drawCues(s){
+    ctx.save();
+    for(const cue of interactionCues){
+      const progress=(s.t-cue.start)/(cue.until-cue.start);
+      if(progress<0||progress>=1)continue;
+      const t=motionPreference?.matches ? .3 : progress;
+      const x=cue.x,y=cue.y;
+      ctx.globalAlpha=Math.min(1,(1-progress)*2)*.9;
+      if(cue.type==='repair'||cue.type==='health-upgrade'){
+        // The two crosses rise at different heights and leave the collected cell visible.
+        for(const offset of [-1,1]){
+          const px=x+offset*(6+2*t),py=y-4-12*t-(offset>0?4:0);
+          r(px-2,py,5,1,'#c5f3b9');r(px,py-2,1,5,'#dcf6c8');
+        }
+      }else if(cue.type==='upgrade'||cue.type==='board'){
+        const reach=(cue.type==='board'?12:17)*(1-t)+5;
+        for(const side of [-1,1]){
+          const edge=x+side*reach;
+          line(edge,y-4,edge,y+4,'#c0ddc6');line(edge,y-4,edge-side*3,y-4,'#98d4ce');
+          line(edge,y+4,edge-side*3,y+4,'#98d4ce');
+        }
+      }else{
+        const mast=cue.type==='checkpoint';
+        const radius=4+t*(mast?21:cue.type==='signal'?16:10);
+        ctx.lineWidth=1;ctx.strokeStyle=mast?'#a2e7ba':'#9bdbdd';
+        for(const angle of [0,Math.PI]){
+          ctx.beginPath();ctx.arc(x,y,radius,angle-.64,angle+.64);ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   function waterReflections(s) {
     if (s.room !== 1 || s.flags.drained) return;
     const {left, right} = C.APPROACH_PUDDLE;
@@ -1160,6 +1286,7 @@
     }
     const overhead=s.mode==='vault',blocks=C.solids(s);
     if(overhead)vaultScene(s);else sideScene(s,blocks);
+    drawContacts(s);
     ctx.save();ctx.fillStyle='#051822';
     if(s.parked&&!overhead)contactShadow(s.parked,blocks,false,true);
     for(const e of s.enemies)contactShadow(e,blocks,overhead);
@@ -1167,15 +1294,22 @@
     if(s.parked&&!overhead)rover({...s.parked,face:s.parked.face||1},s.flags.magnet,true);
     echoSurvey(s);
     ctx.save();
-    if(S){for(const signal of C.SIGNALS||[])if(signal.room===s.room&&!(s.signals||[]).includes(signal.id))S.drawSignal(ctx,signal,s.t);for(const item of s.pickups||[])if(item.room===undefined||item.room===s.room)S.drawPickup(ctx,item,s.t);}
+    drawCollectibles(s);
+    if(weaponFX)weaponFX.drawTrails(ctx);
     for(const e of s.enemies)enemy(e);
     for(const shot of s.shots){
       if(weaponFX)weaponFX.drawShot(ctx,shot,s);else r(shot.x,shot.y,shot.w,shot.h,shot.enemy?palette.pink:palette.ochre);
       if(shot.conductive){r(shot.x,shot.y+2,5,1,'#b4f0d8');r(shot.x+2,shot.y,1,5,'#eff9bc');}
     }
-    if(s.paused||s.p.inv<=0||Math.floor(s.t*14)%2===0){if(s.mode==='rover')rover(s.p,s.flags.magnet);else pilot(s.p,s.mode==='vault');}
+    const steadyRecovery=motionPreference?.matches&&s.p.inv>0;
+    if(s.paused||s.p.inv<=0||steadyRecovery||Math.floor(s.t*14)%2===0){
+      ctx.save();if(steadyRecovery)ctx.globalAlpha=.75;
+      if(s.mode==='rover')rover(s.p,s.flags.magnet);else pilot(s.p,s.mode==='vault');
+      ctx.restore();
+    }
     repeaterDevice(s);
     if(s.p.stunUntil>s.t)stunSparks(s.p,s.t);
+    drawCues(s);
     if(weaponFX)weaponFX.draw(ctx,s,C.muzzle(s));ctx.restore();
     waterReflections(s);ctx.restore();
     if(roomFade>0)r(0,25,384,176,'#08121c'+Math.round(Math.min(.65,roomFade/.28)*255).toString(16).padStart(2,'0'));hud(s);
@@ -1205,9 +1339,10 @@
     for(const e of s.events){
       if(['checkpoint','upgrade','health-upgrade','win','room','destroy','signal','relay','receiver-recorded','bell-break'].includes(e.type))save=true;
       const x=Number.isFinite(e.x)?e.x:s.p.x+s.p.w/2,y=Number.isFinite(e.y)?e.y:s.p.y+8;
-      const effect={...e,x,y,coil:!!s.flags.pulseCoil,pilot:s.mode!=='rover'};
+      const effect={...e,x,y,coil:!!s.flags.pulseCoil,pilot:e.pilot??(s.mode!=='rover')};
       if(e.type==='jump')effect.pool=shallowWater(s,y);
       if(e.type==='room'&&audioEngine)audioEngine.clear();
+      recordCue(effect,s);
       if(weaponFX)weaponFX.emit(effect,s);
       const heard=audioEngine&&audioEngine.play(effect);
       if(heard&&music&&(e.type==='receiver-pulse'||e.type==='guardian-pulse'||e.type==='puddle-charge')){
@@ -1216,9 +1351,12 @@
       }
       if(heard&&music&&e.type==='arc-lock')music.duck(.44,.28);
       if(heard&&music&&e.type==='bell-lock')music.duck(.52,.22);
-      if(e.type==='shot'||e.type==='charge-shot')recoil=e.type==='charge-shot'?.15:.08;
+      if(e.type==='shot'||e.type==='charge-shot'){
+        const kick=e.type==='charge-shot' ? 0.15 : 0.08;
+        recoil=effect.pilot ? kick*0.55 : kick;
+      }
       if(e.type==='hurt')shake=.14;
-      if(e.type==='charge-shot'||e.type==='bell-break')shake=Math.max(shake,.08);
+      if((e.type==='charge-shot'&&!effect.pilot)||e.type==='bell-break')shake=Math.max(shake,.08);
       if(e.type==='charge-shot'||e.type==='destroy'||e.type==='hurt'){if(music&&music.duck)music.duck(e.type==='destroy'?.55:.72,e.type==='destroy'?.24:.14);}
       if(e.type==='room'){roomFade=.28;shake=0;if(interior(s.room))viewY=0;}
     }
@@ -1226,9 +1364,9 @@
   }
 
   let contactDistance = 0;
-  function movementSound(s, previous, x0, y0, room) {
+  function movementContact(s, previous, x0, y0, room) {
     const p=s.p, overhead=s.mode==='vault';
-    if(!audioEngine?.effectsEnabled || s.won || room!==s.room || previous!==p ||
+    if(s.won || room!==s.room || previous!==p ||
        (!overhead && !p.grounded && !p.climbing)) {
       contactDistance=0;
       return;
@@ -1240,8 +1378,22 @@
     if(contactDistance<interval)return;
     contactDistance%=interval;
     const x=p.x+p.w/2,y=p.y+p.h,pool=shallowWater(s,y);
-    const metal=overhead||p.climbing||C.solids(s).some(b=>b.metal && Math.abs(b.y-y)<1 && x>=b.x && x<=b.x+b.w);
-    audioEngine.play({type:pilot?'step':'tread',x,y,metal,pilot,wet:!!pool&&x>=pool.left&&x<=pool.right,magnetic:!!p.climbing});
+    const trackX=pilot?x:x-Math.sign(p.vx)*13;
+    const support=overhead||p.climbing?null:C.solids(s).find(b=>Math.abs(b.y-y)<1 && trackX>=b.x && trackX<b.x+b.w);
+    const metal=overhead||p.climbing||!!support?.metal;
+    const wet=!!pool&&trackX>=pool.left&&trackX<pool.right;
+    if(audioEngine?.effectsEnabled)audioEngine.play({type:pilot?'step':'tread',x,y,metal,pilot,wet,magnetic:!!p.climbing});
+    if(p.climbing){
+      rememberEffect(contactMarks,{x:p.wallSide>0?p.x+p.w:p.x,y:p.y+p.h/2+12,wall:p.wallSide},s.t,.27);
+    }else if(overhead){
+      const angle=Math.atan2(p.y-y0,p.x-x0);
+      const bootX=x-Math.sin(angle)*nextBoot*2,bootY=y+Math.cos(angle)*nextBoot*2;
+      nextBoot*=-1;
+      rememberEffect(contactMarks,{x:bootX,y:bootY,overhead,angle},s.t,1.15);
+    }else if(support){
+      rememberEffect(contactMarks,{x:trackX-2,y,metal,wet,pilot,
+        left:Math.max(support.x,wet?pool.left:support.x),right:Math.min(support.x+support.w,wet?pool.right:support.x+support.w)},s.t,wet?.45:.95);
+    }
   }
   function tick(time){
     const elapsed=last?Math.min((time-last)/1000,.1):0;last=time;accumulator+=elapsed;
@@ -1251,7 +1403,7 @@
       if(actions.pausePressed&&!state.paused||actions.mapPressed&&!state.map){cancelInputCharge();touch?.clear();actions.charge=false;}
       C.step(state,actions,1/60);if(!state.paused)started=true;events(state);pressed.clear();
       if(!state.paused&&!state.map){
-        movementSound(state,previous,x0,y0,room);
+        movementContact(state,previous,x0,y0,room);
         const targetViewY=interior(state.room)?0:Math.max(-20,Math.min(40,(state.p.y-90)/72*40));viewY+=(targetViewY-viewY)*.12;if(Math.abs(targetViewY-viewY)<.02)viewY=targetViewY;
         if(state.room===5)viewY=Math.min(viewY,9);
         if(state.mode==='rover'){const aimMuzzle=C.muzzle(state);if(aimMuzzle.dy<0)viewY=Math.min(viewY,aimMuzzle.y-30);}
@@ -1273,7 +1425,7 @@
             else weaponFX.emit({type:'exhaust',x,y:y-2},state);
           }
         }
-        if(weaponFX)weaponFX.update(1/60);if(audioEngine)audioEngine.setCharge((state.charge||0)/(C.chargeTime?C.chargeTime(state):.6),!!state.charging);
+        if(weaponFX)weaponFX.update(1/60,false,state.shots);if(audioEngine)audioEngine.setCharge((state.charge||0)/(C.chargeTime?C.chargeTime(state):.6),!!state.charging);
       }
       syncMusic();accumulator-=1/60;
     }

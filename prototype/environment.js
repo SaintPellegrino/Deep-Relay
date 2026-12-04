@@ -360,7 +360,7 @@
     const top=screenTop-3;c.drawImage(cached.plate,0,top);
     pilotLamps[panel].forEach(([x,y],i)=>{
       const active=!!s.flags?.yardPower;
-      const answering=active&&(Math.floor((s.t||0)*2)+i)%7===0;
+      const answering=active&&(Math.floor(atmosphereTime(s)*2)+i)%7===0;
       if(active)rect(c,x-1,top+y-1,4,3,answering?'#93b9aa66':'#b98d5866');
       rect(c,x,top+y,2,1,active?(answering?'#afd1bd':'#c9a576'):'#786951');
     });
@@ -545,7 +545,7 @@
     }
     const top=screenTop-3;c.drawImage(cached.plate,0,top);
     if(panel===2){
-      const phase=((s.t||0)*.39)%1,radius=3+Math.floor(phase*29);
+      const phase=(atmosphereTime(s)*.39)%1,radius=3+Math.floor(phase*29);
       c.save();c.globalAlpha=(1-phase)*.56;
       for(const side of [-1,1])for(let x=0;x<radius;x++){
         const y=Math.round(3*Math.sqrt(Math.max(0,1-(x/radius)**2)));
@@ -672,7 +672,7 @@
     stationLayers.set(key,layer);return layer;
   }
   function reservoir(c,s,cameraY){
-    const low=!!s.flags?.drained,level=low?175:153,depth=185-level,t=s.t||0;
+    const low=!!s.flags?.drained,level=low?175:153,depth=185-level,t=atmosphereTime(s);
     if(sourceReady()){
       const im=images.background,frame=roomFrames[1];
       const sw=im.naturalWidth*frame.w,sh=sw*190/W;
@@ -808,12 +808,179 @@
     c.save();c.globalAlpha=.96;c.drawImage(risePlate,0,y,384,197);c.restore();
     if(s.flags?.magnet){
       // One moving pilot light along the crane rail, separate from the bright foreground climb stripes.
-      const tick=Math.floor((s.t||0)*2)%5;
+      const tick=Math.floor(atmosphereTime(s)*2)%5;
       rect(c,150,y+107-tick*7,2,1,'#9ba797');
     }
   }
 
   const paintedRooms={0:'dock',1:'sump',2:'sump',3:'induction'};
+  const reducedMotion=root.matchMedia?.('(prefers-reduced-motion: reduce)');
+  function atmosphereTime(s){return reducedMotion?.matches?0:s.t||0;}
+  const lightTiles=new Map();
+  const tones={sun:'249,211,150',fog:'166,197,194',coil:'245,162,89',blue:'124,201,224'};
+
+  // Small reusable light textures keep live effects soft at the 2x backing resolution.
+  function lightTile(tone,shaft=false){
+    const key=tone+(shaft?' shaft':' bloom');
+    if(lightTiles.has(key))return lightTiles.get(key);
+    const tile=document.createElement('canvas');tile.width=64;tile.height=64;
+    const d=tile.getContext('2d');
+    if(shaft){
+      const fade=d.createLinearGradient(0,0,0,64);
+      fade.addColorStop(0,'rgba('+tone+',.9)');fade.addColorStop(1,'rgba('+tone+',0)');
+      d.fillStyle=fade;d.globalAlpha=.12;
+      for(let i=0;i<8;i++){
+        d.beginPath();d.moveTo(40+i*.7,0);d.lineTo(56-i*.7,0);
+        d.lineTo(42-i*1.6,64);d.lineTo(i*1.7,64);d.closePath();d.fill();
+      }
+    }else{
+      const glow=d.createRadialGradient(32,32,0,32,32,32);
+      glow.addColorStop(0,'rgba('+tone+',1)');glow.addColorStop(.43,'rgba('+tone+',.55)');
+      glow.addColorStop(1,'rgba('+tone+',0)');d.fillStyle=glow;d.fillRect(0,0,64,64);
+    }
+    lightTiles.set(key,tile);return tile;
+  }
+  function haze(c,tone,x,y,rx,ry,alpha){
+    c.globalAlpha=alpha;
+    c.drawImage(lightTile(tone),x-rx,y-ry,rx*2,ry*2);
+  }
+  function lightShaft(c,tone,x,y,w,h,alpha){
+    c.globalAlpha=alpha;c.drawImage(lightTile(tone,true),x,y,w,h);
+  }
+  function ventPlume(c,x,y,t,tone,drift,height,strength){
+    for(let i=0;i<5;i++){
+      const age=(t*.19+i/5)%1;
+      const center=x+age*drift+Math.sin(age*5+i)*2;
+      haze(c,tone,center,y-age*height,2+age*13,2+age*6,
+        Math.sin(age*Math.PI)*strength);
+    }
+  }
+  function floatingDust(c,room,t,leaves){
+    // Stable phases avoid both per-frame allocation and a burst when entering a room.
+    for(let i=0;i<(leaves?13:8);i++){
+      const seed=room*71+i*43,phase=(noise(seed)*12+t*(.07+noise(seed+1)*.04))%1;
+      const x=noise(seed+2)*W+Math.sin(phase*6.28+i)*(leaves?9:3)+phase*8;
+      const y=11+noise(seed+3)*92+phase*(leaves?36:13);
+      c.globalAlpha=Math.sin(phase*Math.PI)*(leaves?.65:.36);
+      if(leaves&&i%4===0){
+        const turn=Math.cos(phase*10+i);
+        rect(c,x,y,1+Math.abs(turn)*2,1,'#b4a068');
+        rect(c,x+(turn>0?1:-1),y+1,1,1,'#727e52');
+      }else rect(c,x,y,1,1,leaves?'#d6d9a1':'#d2d5bd');
+    }
+  }
+  function dripRing(c,x,y,t,delay){
+    const phase=(t*.33+delay)%1;
+    if(phase<.38){
+      const fall=phase/.38;c.globalAlpha=.46*fall;
+      rect(c,x,y-24*(1-fall*fall),1,1+fall*2,'#b7d7c5');
+      return;
+    }
+    const age=(phase-.38)/.62,reach=2+age*12;
+    c.globalAlpha=.52*(1-age);
+    for(const side of [-1,1]){
+      rect(c,x+side*reach,y,2,1,'#bbd9c9');
+      rect(c,x+side*reach*.55,y+age*2,3,1,'#92b9b5');
+    }
+  }
+  function seedLantern(c,x,y,t){
+    const sway=Math.round(Math.sin(t*.63+x)*2);
+    const tip=x+sway,bend=x+Math.round(sway*.4),mid=Math.floor(y*.5);
+    c.globalAlpha=.89;
+    stroke(c,x,0,bend,mid,'#455648');stroke(c,bend,mid,tip,y-4,'#667256');
+    stroke(c,bend,mid,bend-5,mid-3,'#889064');rect(c,bend-6,mid-3,3,1,'#949968');
+    const strength=.54+.16*Math.sin(t*.81+x);
+    haze(c,tones.sun,tip,y,11,13,strength*.75);
+    c.globalAlpha=.92;
+    rect(c,tip-2,y-4,5,8,'#57624d');rect(c,tip-3,y-2,7,4,'#747a50');
+    rect(c,tip-1,y-3,3,6,'#d1b26a');rect(c,tip,y-2,2,3,'#edcc7c');
+    rect(c,tip,y+4,1,2,'#82794b');
+  }
+  function viaductFreight(c,t,power){
+    // Wheels sit on the viaduct's painted rails, a full depth layer behind the player.
+    const nose=power?(t*17+95)%620-60:71,rail=27;
+    c.globalAlpha=.92;
+    for(let i=0;i<3;i++){
+      const x=Math.floor(nose-i*19);
+      if(x<-19||x>W)continue;
+      rect(c,x-1,rail-7,17,5,'#394c51');
+      rect(c,x,rail-8,14,1,'#778380');
+      rect(c,x,rail-3,17,2,'#263e49');
+      rect(c,x+2,rail-1,3,2,'#20343d');rect(c,x+11,rail-1,3,2,'#20343d');
+      if(i===0){
+        rect(c,x+7,rail-10,7,5,'#41585c');rect(c,x+8,rail-9,4,2,'#9aa79b');
+        rect(c,x+15,rail-5,2,1,'#dbbb88');
+        if(power)haze(c,tones.sun,x+17,rail-5,7,3,.33);
+        c.globalAlpha=.92;
+      }else{
+        for(let rib=2;rib<15;rib+=4)rect(c,x+rib,rail-7,1,4,'#607173');
+        rect(c,x+16,rail-3,3,1,'#52656b');
+      }
+    }
+  }
+  function districtAir(c,s,top){
+    const room=s.room,t=atmosphereTime(s);
+    c.save();c.translate(0,top);
+    if(room===0){
+      lightShaft(c,tones.sun,204,0,112,138,.23);
+      lightShaft(c,tones.sun,252,0,75,100,.13);
+      ventPlume(c,100,84,t,tones.fog,29,28,.19);
+      floatingDust(c,room,t,false);
+    }else if(room===1||room===2){
+      if(!s.flags?.drained){
+        dripRing(c,room===1?91:50,143,t,.11);
+        dripRing(c,room===1?216:194,151,t,.56);
+        ventPlume(c,room===1?43:18,128,t,tones.fog,13,10,.14);
+      }
+    }else if(room===3){
+      lightShaft(c,tones.blue,190,0,132,135,.16);
+      for(const [i,x] of [60,113,165].entries()){
+        const phase=(t*.24+i*.33)%1,y=45+phase*49;
+        const gain=s.flags?.magnet ? .68 : .25;
+        haze(c,tones.coil,x,y,12,6,gain*.55*Math.sin(phase*Math.PI));
+        c.globalAlpha=gain*Math.sin(phase*Math.PI);
+        rect(c,x-5,y,9,1,'#eab886');
+      }
+    }else if((room>=11&&room<=19)||room===26){
+      // Warm glasshouse skylights give way to cooler condenser vapour underground.
+      const canopy=room>=14&&room<=19,shaftX=32+noise(room*8)*208;
+      lightShaft(c,canopy?tones.sun:tones.fog,shaftX,0,91,132,canopy?.23:.14);
+      if(!canopy)ventPlume(c,74+noise(room)*212,122,t,tones.fog,22,15,.13);
+      floatingDust(c,room,t,canopy);
+      if(room===15||room===19){
+        seedLantern(c,room===15?36:88,room===15?39:27,t);
+        seedLantern(c,room===15?281:318,room===15?25:51,t);
+      }
+    }else if(room===22){
+      viaductFreight(c,t,s.flags?.yardPower);
+    }else if(room===23){
+      haze(c,tones.coil,306,72,44,37,.19+.04*Math.sin(t*1.7));
+      for(let i=0;i<7;i++){
+        const age=(t*.25+i/7)%1;
+        c.globalAlpha=.72*Math.sin(age*Math.PI);
+        rect(c,300+11*Math.sin(i*6.9+age*2)+age*7,71-age*49,1,1,'#e4ab70');
+      }
+    }else if(room===28){
+      lightShaft(c,tones.blue,124,0,63,101,.19);
+      dripRing(c,159,100,t,.65);
+    }else{
+      const foundry=room===27,dusty=foundry||room===8||room===9;
+      lightShaft(c,dusty?tones.sun:tones.blue,foundry?221:35+noise(room)*242,
+        0,foundry?58:78,112,dusty?.17:.11);
+      floatingDust(c,room,t,false);
+    }
+    c.restore();
+  }
+  function paintedWater(c,image,inset,sy,sw,sh,top,t){
+    // Refract only the water in the original painting, under its fixed waterline.
+    const line=Math.max(0,Math.ceil((280-sy)*178/sh));
+    for(let row=line;row<178;row+=3){
+      const depth=(row-line)/Math.max(1,178-line),h=Math.min(3,178-row);
+      const wave=Math.sin(row*.45+t*2.1)+.55*Math.sin(row*.91-t*1.2);
+      const offset=wave*depth*1.6,pad=depth*3;
+      c.drawImage(image,inset+pad+offset,sy+row*sh/178,sw-2*pad,h*sh/178,0,top+row,W,h);
+    }
+  }
   function drawDistrict(c,s,cameraY) {
     const image=images[paintedRooms[s.room]];
     if(!image?.complete||!image.naturalWidth)return false;
@@ -821,10 +988,13 @@
     const sw=image.naturalWidth-inset,sh=sw*178/W;
     const sy=Math.max(0,Math.min(image.naturalHeight-sh,16+cameraY*.18));
     c.drawImage(image,inset,sy,sw,sh,0,top,W,178);
+    if((s.room===1||s.room===2)&&!s.flags?.drained&&!reducedMotion?.matches){
+      paintedWater(c,image,inset,sy,sw,sh,top,s.t||0);
+    }
     rect(c,0,top,W,178,s.room===0?'#14223548':s.room===3?'#09132a32':'#0a22272c');
     if(s.room===1&&!s.flags.drained){
       for(let n=0;n<9;n++){
-        const x=19+n*43+Math.round(Math.sin(s.t*.86+n)*2);
+        const x=19+n*43+Math.round(Math.sin(atmosphereTime(s)*.86+n)*2);
         rect(c,x,top+131+(n*13)%23,3+n%4,1,'#9cc4ae46');
       }
     }
@@ -832,7 +1002,7 @@
     return true;
   }
   function drawInteriorDetail(c,s) {
-    if(s.room!==6&&s.room!==7)return;
+    const t=atmosphereTime(s);
     c.save();
     function grille(x,y){
       rect(c,x,y,27,9,'#213239');rect(c,x+1,y,25,1,'#626f69');
@@ -847,12 +1017,24 @@
       }
       rect(c,83,177,53,1,'#24363b');rect(c,83,178,53,1,'#4c5955');
       for(let x=87;x<135;x+=12)rect(c,x,176,2,3,'#606a60');
-    }else{
+      ventPlume(c,51,76,t,tones.fog,13,-12,.16);
+      ventPlume(c,304,158,t+.8,tones.fog,-11,7,.13);
+    }else if(s.room===7){
       rect(c,23,46,5,99,'#1a3036');rect(c,24,46,1,99,'#536968');
       for(let y=50;y<145;y+=21)rect(c,22,y,7,2,'#627371');
       for(const [x,y] of [[46,57],[286,163]]){
         grille(x,y);rect(c,x-1,y+10,30,1,'#375457');
-        rect(c,x+2+Math.floor(s.t*4+x)%22,y+11,3,1,'#537670');
+        rect(c,x+2+Math.floor(t*4+x)%22,y+11,3,1,'#537670');
+      }
+      if(s.flags?.drained){
+        ventPlume(c,58,60,t,tones.fog,15,-13,.19);
+        ventPlume(c,298,167,t+1.4,tones.fog,-16,11,.16);
+      }
+    }else if(s.room===10||s.room===21){
+      const coil=s.room===10;
+      for(const x of [54,189,323]){
+        const strength=.14+.03*Math.sin(t*1.8+x);
+        haze(c,coil?tones.coil:tones.fog,x,51,22,13,strength);
       }
     }
     c.restore();
@@ -866,6 +1048,11 @@
     }
   }
   function drawBackground(c,s,{cameraY=0}={}){
+    drawBackdropArt(c,s,cameraY);
+    // Atmosphere belongs behind every platform, actor, collectible and weapon tell.
+    districtAir(c,s,HUD+cameraY);
+  }
+  function drawBackdropArt(c,s,cameraY){
     if(drawDistrict(c,s,cameraY))return;
     const warm=s.room>=8&&s.room<=9,screenTop=HUD+cameraY;
     rect(c,0,screenTop,W,VIEW_BOTTOM-HUD,warm?'#10252b':'#102832');
@@ -1148,7 +1335,7 @@
     }
     if(interior&&b.x>16&&b.x<360&&b.y>40&&b.y<183){rect(c,b.x+2,b.y+2,w+1,h+2,'#071d2466');}
     c.drawImage(face,b.x,b.y,w,h);
-    if(!interior&&b.metal&&b.h>50&&s.flags.magnet)railGlints(c,b,s.t);
+    if(!interior&&b.metal&&b.h>50&&s.flags.magnet)railGlints(c,b,atmosphereTime(s));
   }
   // Compatibility hooks for older callers. Decorative machinery was removed
   // deliberately; actual gates, devices, actors, and collision remain elsewhere.
