@@ -3,19 +3,18 @@
   'use strict';
   const ink='#09131f',edge='#7897b1',white='#e6eef2';
   const face='Consolas, "Courier New", monospace';
-  const nodes=[
-    {id:21,x:0,y:0,label:'DISPATCH'},{id:20,x:1,y:0,label:'SWITCHYARD'},{id:22,x:2,y:0,label:'VIADUCT'},
-    {id:23,x:3,y:0,label:'ARC KILN'},{id:24,x:4,y:0,label:'WEIGHTS'},{id:25,x:5,y:0,label:'EXCHANGE'},
-    {id:1,x:0,y:1,label:'APPROACH'},{id:2,x:1,y:1,label:'DRAIN'},{id:0,x:2,y:1,label:'DOCK'},
-    {id:3,x:3,y:1,label:'RISE'},{id:4,x:4,y:1,label:'GANTRY'},{id:5,x:5,y:1,label:'CROWN'},
-    {id:6,x:0,y:2,label:'ACCESS'},{id:7,x:1,y:2,label:'CONTROL'},{id:26,x:2,y:2,label:'LISTENING'},
-    {id:27,x:3,y:2,label:'FOUNDRY'},{id:28,x:4,y:2,label:'WELL'},{id:14,x:5,y:2,label:'CANOPY'},
-    {id:8,x:0,y:3,label:'CONVEYOR'},{id:9,x:1,y:3,label:'DEPOT'},{id:10,x:2,y:3,label:'COILS'},
-    {id:16,x:3,y:3,label:'BRAMBLE'},{id:15,x:4,y:3,label:'LANTERN'},
-    {id:11,x:0,y:4,label:'MOSS'},{id:12,x:1,y:4,label:'BRIDGE'},{id:13,x:2,y:4,label:'HEART'},
-    {id:17,x:3,y:4,label:'GLASSROOT'},{id:18,x:4,y:4,label:'THORNWATCH'},{id:19,x:5,y:4,label:'ORCHARD'}
+  // Cartographic positions and abbreviated names. Core owns the connections and directions.
+  const rows=[
+    [20,22,23,24,25,14,15,16,17,18,19],
+    [null,21,null,0,3,4,5],
+    [26,27,28,1,2],
+    [null,null,6,7,null,8,9],
+    [null,null,null,null,null,null,10,null,11,12,13]
   ];
-  const fallbackLinks=[[0,1],[1,2],[2,0],[0,3],[3,4],[4,5],[1,6],[6,7],[2,8],[8,9],[9,10]];
+  const shortNames=['DOCK','APPROACH','DRAIN','RISE','GANTRY','CROWN','ACCESS','PUMPS',
+    'CONVEYOR','DEPOT','COILS','MOSS','BRIDGE','HEART','CANOPY','LANTERN','BRAMBLE',
+    'GLASSROOT','WATCH','ORCHARD','YARD','DISPATCH','VIADUCT','KILN','WEIGHTS','EXCHANGE','CUT','FOUNDRY','WELL'];
+  const nodes=rows.flatMap((row,y)=>row.flatMap((id,x)=>id===null?[]:[{id,x,y,label:shortNames[id]}]));
   const nodeById=new Map(nodes.map(node=>[node.id,node]));
   function model(s,C){
     const rover=s.mode==='rover',max=rover?(s.flags.chassis?8:6):4;
@@ -40,66 +39,103 @@
     if(id===3){h.r(x+7,y+4,5,2,color);h.r(x+4,y+7,3,7,color);h.r(x+12,y+7,3,7,color);h.r(x+7,y+15,5,2,color);h.r(x+8,y+8,3,6,active?'#f4d7ff':color);}
     if(!active){h.r(x+2,y+17,15,1,'#26384a');}else h.r(x+6,y+18,7,1,color);
   }
-  function linksFor(C){return C.ROOM_LINKS||fallbackLinks;}
-  function endpoints(link){return Array.isArray(link)?link:[link.a,link.b];}
-  function mapRoute(a,b,ax,ay,bx,by){
-    // Separate the long loops from the short tracks between adjacent stations.
-    if(a===2&&b===8){const lane=(ax+bx)/2;return [[ax,ay],[lane,ay],[lane,by],[bx,by]];}
-    if(ay===by&&Math.abs(bx-ax)>62){
-      const lane=ay+(a===19?13:-13);
-      return [[ax,ay],[ax,lane],[bx,lane],[bx,by]];
+  function roomExits(C,room){
+    const exits=[];
+    for(const {a,b} of C.ROOM_LINKS){
+      if(a!==room&&b!==room)continue;
+      const to=a===room?b:a,passage=C.passage(room,to);
+      if(passage)exits.push({to,passage,point:C.exitPoint(room,to)});
     }
-    if(a===28&&b===0){
-      const lane=by+12;
-      return [[ax-7,ay],[ax-7,lane],[bx+8,lane],[bx+8,by]];
-    }
-    if(ax!==bx&&ay!==by){const lane=(ay+by)/2;return [[ax,ay],[ax,lane],[bx,lane],[bx,by]];}
-    return [[ax,ay],[bx,by]];
+    return exits.sort((a,b)=>a.point.x-b.point.x);
   }
-  function routeArrow(h,x,y,direction,color){
-    h.line(x-2*direction,y-2,x,y,color);h.line(x-2*direction,y+2,x,y,color);
+  function roomFraction(s,C){
+    return Math.max(0,Math.min(1,(s.p.x+s.p.w/2)/C.W));
   }
-  function stationMark(h,x,y,foot,active){
-    if(foot){
-      h.r(x,y,5,1,'#add7dc');h.r(x,y+1,1,5,'#add7dc');h.r(x+4,y+1,1,5,'#add7dc');
-    }else{
-      const color=active?'#ffd48f':'#9dbdbb';
-      h.r(x,y,1,6,color);h.r(x+1,y,4,2,color);h.r(x+1,y+2,2,1,color);
-    }
-  }
-  function navigation(c,s,C,{large=false}={}){
-    const h=helpers(c),m=model(s,C),dx=large?61:10.6,dy=large?24:4;
-    const ox=large?14:316,oy=large?54:4,w=large?50:8,height=large?16:2;
-    const echoes=large&&s.flags.echoLens?new Set(C.echoTargets(s).filter(target=>target.kind==='gate').map(target=>target.to)):null;
-    for(const link of linksFor(C)){
-      const[a,b]=endpoints(link),n=nodeById.get(a),v=nodeById.get(b);if(!n||!v||a>=m.count||b>=m.count)continue;
-      const discovered=m.visited.has(a)||m.visited.has(b);
-      const oneWay=link.kind==='drop'||link.kind==='return'||link.kind==='echo-lift';
-      const nearby=s.room===a||(!oneWay&&s.room===b);
-      const open=link.kind==='echo-lift'?s.flags.echoLens:link.kind==='yard-power'?s.flags.yardPower:link.kind==='relay'&&s.flags.canopyRelay;
-      const color=open?'#80c3aa':nearby?'#af9270':discovered?'#57778a':'#243543';
-      const ax=ox+n.x*dx+w/2,ay=oy+n.y*dy+height/2,bx=ox+v.x*dx+w/2,by=oy+v.y*dy+height/2;
-      if(!large){h.line(ax,ay,bx,by,color);continue;}
-      const path=mapRoute(a,b,ax,ay,bx,by);
-      for(let i=1;i<path.length;i++){
-        const [x,y]=path[i-1],[nextX,nextY]=path[i];h.line(x,y,nextX,nextY,color);
-        if(oneWay&&discovered&&y===nextY&&x!==nextX)routeArrow(h,Math.round((x+nextX)/2),y,Math.sign(nextX-x),color);
+  function miniRoute(h,s,C){
+    const strip=C.ROUTE_STRIPS.find(rooms=>rooms.includes(s.room))||[s.room];
+    const x=315,width=62,step=width/strip.length,base=13;
+    strip.forEach((room,index)=>{
+      const left=x+index*step,current=room===s.room,seen=s.visited.includes(room);
+      h.r(left,base-1,Math.max(1,Math.floor(step)-1),3,current?'#c99560':seen?'#6899ac':'#384e5b');
+      for(const exit of roomExits(C,room)){
+        if(strip.includes(exit.to))continue;
+        const at=Math.round(left+Math.max(0,Math.min(1,exit.point.x/C.W))*(step-2));
+        const sign=Math.sign(exit.passage.dy)||(exit.point.y<C.H/2?-1:1);
+        h.line(at,base,at,base+sign*5,current?'#b3d6cd':'#506774');
+        h.r(at-1,base+sign*5,3,2,current?'#b3d6cd':'#506774');
       }
+      if(current){
+        const at=left+1+roomFraction(s,C)*(step-3);
+        h.r(at-2,base-2,5,5,'#382d24');h.r(at-1,base-1,3,3,'#ffe2a3');
+      }
+    });
+  }
+  function chartPoint(room){
+    const n=nodeById.get(room);
+    return [19+n.x*34.5,58+n.y*21];
+  }
+  function chartPath(a,b){
+    const [ax,ay]=chartPoint(a),[bx,by]=chartPoint(b);
+    // Long shortcuts use separate lanes around station names.
+    if(a===2&&b===20)return [[ax,ay],[ax,ay-7],[3,ay-7],[3,by],[bx,by]];
+    if(a===0&&b===26)return [[ax,ay],[ax-18,ay],[ax-18,ay+6],[bx,ay+6],[bx,by]];
+    if(a===28&&b===0)return [[ax,ay],[ax,ay-9],[bx-7,ay-9],[bx-7,by]];
+    if(a===19&&b===11)return [[ax,ay],[381,ay],[381,by+9],[bx,by+9],[bx,by]];
+    if(ax===bx||ay===by)return [[ax,ay],[bx,by]];
+    const mid=Math.round((ay+by)/2);
+    return [[ax,ay],[ax,mid],[bx,mid],[bx,by]];
+  }
+  function arrow(h,x,y,dx,dy,color){
+    h.line(x-3*dx-2*dy,y-3*dy+2*dx,x,y,color);
+    h.line(x-3*dx+2*dy,y-3*dy-2*dx,x,y,color);
+  }
+  function oneWayMark(h,path,color){
+    let length=0,segment;
+    for(let i=1;i<path.length;i++){
+      const [x,y]=path[i-1],[nx,ny]=path[i],span=Math.abs(nx-x)+Math.abs(ny-y);
+      if(span>length){length=span;segment=[x,y,nx,ny];}
+    }
+    if(!segment)return;
+    const [x,y,nx,ny]=segment;
+    arrow(h,Math.round((x+nx)/2),Math.round((y+ny)/2),Math.sign(nx-x),Math.sign(ny-y),color);
+  }
+  function stationMark(h,x,y,foot,color){
+    h.r(x,y,1,4,color);h.r(x+1,y,3,1,color);
+    if(foot)h.r(x+3,y+1,1,3,color);
+    else h.r(x+1,y+1,2,1,color);
+  }
+  function survey(h,s,C){
+    const visited=new Set(s.visited),echoes=new Set(C.echoTargets(s).filter(t=>t.kind==='gate').map(t=>t.to));
+    const links=C.ROOM_LINKS.slice().sort((l,r)=>Number(l.a===s.room||l.b===s.room)-Number(r.a===s.room||r.b===s.room));
+    for(const {a,b} of links){
+      if(!C.passage(a,b)||!nodeById.has(a)||!nodeById.has(b))continue;
+      const active=(s.room===a||s.room===b)&&C.passage(s.room,s.room===a?b:a);
+      const open=active&&C.passageOpen(s,s.room,active.to);
+      const color=active?(open?'#dcad74':'#a76560'):visited.has(a)||visited.has(b)?'#547a88':'#2d424e';
+      const path=chartPath(a,b);
+      for(let i=1;i<path.length;i++)h.line(...path[i-1],...path[i],color);
+      if(!C.passage(b,a))oneWayMark(h,path,active?'#ffce85':'#829293');
     }
     for(const n of nodes){
-      if(n.id>=m.count)continue;
-      const x=ox+n.x*dx,y=oy+n.y*dy,current=n.id===s.room,seen=m.visited.has(n.id);
-      const echo=echoes&&echoes.has(n.id)&&!seen;
-      const rim=current?'#ffc879':seen?'#75b5df':echo?'#b6ead8':'#2f465b';
-      h.r(x,y,w,height,rim);
-      if(large){h.r(x+1,y+1,w-2,height-2,current?'#3c3931':seen?'#172e43':'#0d1b2b');
-        h.t(n.label,x+4,y+5,current?'#ffdfab':seen?white:echo?'#c6f6e6':'#7991a3',6);
-        if(current){h.r(x-1,y+4,3,8,rim);h.r(x+4,y+height-3,7,1,rim);}
-        if(seen&&(C.isInterior(n.id)||C.BEACONS[n.id]))stationMark(h,x+w-8,y+5,C.isInterior(n.id),s.checkpoint===n.id);
-      }else if(current){
-        h.r(x+2,y-1,4,4,'#fff0bb');h.r(x+3,y,2,2,'#ad683d');
+      const [x,y]=chartPoint(n.id),current=n.id===s.room,seen=visited.has(n.id),echo=echoes.has(n.id);
+      const rim=current?'#ffd18d':seen?'#82b4c3':echo?'#a4e4cc':'#415967';
+      h.r(x-14,y-5,29,11,rim);
+      h.r(x-13,y-4,27,9,current?'#513e2d':seen?'#1b3541':'#13232e');
+      const size=n.label.length>8?4.75:5.5;
+      h.t(n.label,x-n.label.length*size*.3,y-3,current?'#ffe6b4':seen?'#d4e8e5':'#91a9b4',size);
+      if(current)h.r(x-12+Math.round(24*roomFraction(s,C)),y+4,2,2,'#fff1bd');
+      if(seen&&(C.isInterior(n.id)||C.BEACONS[n.id])){
+        stationMark(h,x-12,y-8,C.isInterior(n.id),n.id===s.checkpoint?'#ffe0a4':'#9fc6be');
       }
     }
+  }
+  function exitLabel(exit){
+    const p=exit.passage,side=p.dx<0?'WEST':'EAST';
+    if(p.style==='scroll'||p.style==='ledge')return side+(p.style==='ledge'?' LEDGE':' TRACK');
+    if(p.kind==='drop')return 'DROP SHAFT';
+    if(p.style==='hatch')return p.dy?'HATCH '+(p.dy>0?'DOWN':'UP'):side+' DOOR';
+    if(p.style==='lift')return p.dy>0?'DESCEND':p.dy<0?'ASCEND':'LIFT';
+    return p.dy>0?'LOWER GATE':p.dy<0?'UPPER GATE':side+' GATE';
   }
   function controlText(value,controller){return controller?value.replace(/\[E\]/g,'[B]').replace(/\[Q\]/g,'[LB]').replace(/\[SPACE\]/g,'[A]').replace(/\bPress E\b/gi,'Press B').replace(/Hold Up/gi,'Hold D-pad Up'):value;}
   function draw(c,s,C,S,{controller=false,touch=false}={}){
@@ -139,7 +175,7 @@
     const fitted=[1,2,3].filter(i=>m.equipment[i]);
     fitted.forEach((id,i)=>icon(h,id,305-(fitted.length-i)*21,2,true));
     if(s.flags.repeater){const x=294-fitted.length*21;h.t(touch?'RPT':controller?'LB':'Q',x,9,s.repeater?'#f1bb7e':'#97cbb6',6);}
-    h.r(311,2,70,21,'#0b1922');navigation(c,s,C);
+    h.r(311,2,70,21,'#0b1922');miniRoute(h,s,C);
     const boss=s.enemies.find(e=>e.kind==='boss'||e.kind==='crusher'||e.kind==='warden');
     if(boss){
       const exposed=boss.relayOpen||boss.venting||boss.phase==='stunned';
@@ -170,21 +206,32 @@
     h.r(0,48,384,1,'#375260');h.r(9,32,2,11,'#ffc879');
     h.t('COLONY SURVEY',15,28,'#91afba',5.5);h.t(C.NAMES[s.room],15,36,'#ffdfab',8);
     h.t(m.visited.size+' / '+m.count+' ROOMS',263,30,'#c1d7db',6.5);
+    h.t('YARD '+(s.flags.yardPower?'ON':'OFF')+' / CANOPY RELAY '+(s.flags.canopyRelay?'ON':'OFF'),144,29,'#9cb8bc',5.5);
+    stationMark(h,144,40,false,'#b3ccbd');h.t('BEACON',151,39,'#b3ccbd',5.5);
+    stationMark(h,180,40,true,'#b3ccbd');h.t('ON FOOT',187,39,'#b3ccbd',5.5);
+    if(s.flags.echoLens){h.r(215,40,4,3,'#a4e4cc');h.t('ECHO',222,39,'#a4e4cc',5.5);}
     const progressWidth=106;
     h.r(263,41,progressWidth,2,'#354950');h.r(263,41,Math.round(progressWidth*m.visited.size/m.count),2,'#90c9bd');
-    navigation(c,s,C,{large:true});
-    h.r(0,174,384,1,'#293d49');
-    stationMark(h,15,177,false,s.room===s.checkpoint);h.t('BEACON',24,177,'#b4c8cb',5.5);
-    stationMark(h,52,177,true,false);h.t('ON FOOT',61,177,'#b4c8cb',5.5);
-    routeArrow(h,95,180,1,'#b4c8cb');h.t('ONE WAY',100,177,'#b4c8cb',5.5);
-    if(s.flags.echoLens){h.r(133,178,4,4,'#b6ead8');h.t('LOCAL ECHO',141,177,'#c6f6e6',5.5);}
-    h.t(s.flags.yardPower?'YARD LINK ON':'YARD LINK OFF',221,177,s.flags.yardPower?'#80c3aa':'#647889',5);
-    h.t(s.flags.canopyRelay?'RELAY LINK ON':'RELAY LINK OFF',303,177,s.flags.canopyRelay?'#80c3aa':'#647889',5);
-    h.t(touch?'TAP MAP':controller?'VIEW: CLOSE':'M: CLOSE',touch?310:controller?310:321,191,'#ffc879',6);
-    h.t('PUMPS '+(s.flags.drained?'ON':'OFF')+' / COIL '+(s.flags.pulseCoil?'ON':'--')+' / COOLING '+(s.flags.cooling?'ON':'--'),16,191,'#94b4cc',6);
-    h.t('SIGNALS '+s.signals.length+'/'+C.SIGNALS.length,181,191,'#a1c4bd',6);
+    survey(h,s,C);
+    h.r(0,154,384,1,'#324954');
+    h.r(9,159,5,4,'#ffd18d');h.t('YOU',18,158,'#efd3a2',5.7);
+    h.r(42,159,5,4,'#82b4c3');h.t('SURVEYED',51,158,'#bbd8dd',5.7);
+    arrow(h,99,161,1,0,'#a0b3b9');h.t('ONE WAY',104,158,'#a0b3b9',5.7);
+    h.t('SIGNALS '+s.signals.length+'/'+C.SIGNALS.length,155,158,'#a1c4bd',5.7);
+    h.t('PUMPS '+(s.flags.drained?'ON':'OFF')+' / COIL '+(s.flags.pulseCoil?'ON':'--')+' / COOLING '+(s.flags.cooling?'ON':'--'),220,158,'#93aebd',5.7);
+    h.r(0,168,384,33,'#11212c');h.r(0,168,384,1,'#405764');
+    h.t('EXITS FROM '+C.NAMES[s.room],9,172,'#b0c9c9',6);
+    h.t(touch?'TAP MAP TO CLOSE':controller?'VIEW TO CLOSE':'M TO CLOSE',touch?310:controller?322:332,172,'#ffc879',6);
+    const exits=roomExits(C,s.room),column=(384-14)/Math.max(1,exits.length);
+    exits.forEach((exit,index)=>{
+      const x=9+index*column;
+      if(index)h.r(x-4,182,1,15,'#35505b');
+      const open=C.passageOpen(s,s.room,exit.to);
+      h.t((open?'':'SEALED / ')+exitLabel(exit),x,182,open?'#92acb7':'#dfa399',5.4);
+      h.t(C.NAMES[exit.to],x,189,'#f2dfba',6);
+    });
     c.restore();
   }
-  const api={version:21,model,nodes,draw,drawMap};
+  const api={version:22,model,nodes,draw,drawMap};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.DeepRelayHUD=api;
 })(typeof window!=='undefined'?window:globalThis);

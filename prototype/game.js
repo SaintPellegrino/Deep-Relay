@@ -57,7 +57,10 @@
   function cancelInputCharge(){C.cancelCharge(state);chargeBlocked=true;if(audioEngine)audioEngine.setCharge(0,false);}
   function clearInput(){cancelInputCharge();touch?.clear();keys.clear();pressed.clear();if(gamepad)gamepad.invalidate();}
   function controlText(value){if(lastInput==='touch')return window.DeepRelayTouch.prompts(value);return lastInput==='gamepad'?value.replace(/\[E\]/g,'[B]').replace(/\[Q\]/g,'[LB]').replace(/\[SPACE\]/g,'[A]').replace(/CHARGE K/g,'CHARGE Y').replace(/HOLD K/g,'HOLD Y').replace(/PRESS E/g,'PRESS B'):value;}
-  let recoil=0,landing=0,roomFade=0,shake=0,lastMusicScene=null,lastMusicPaused=null,emission=0,viewY=40;
+  const navigation=window.DeepRelayNavigation;
+  const viewport=navigation.viewport;
+  let crossing=null;
+  let recoil=0,landing=0,shake=0,lastMusicScene=null,lastMusicPaused=null,emission=0,viewY=40;
   const palette={navy:'#101923',deep:'#102b34',teal:'#173d42',green:'#4f7764',mint:'#8fd8c5',ochre:'#e5ad55',rust:'#a95048',pink:'#d56491',white:'#e8e4d0'};
   const r=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),w,h);};
   function text(str,x,y,color=palette.white,size=7) {
@@ -139,7 +142,7 @@
   window.addEventListener('blur',()=>{if(started){state.paused=true;clearInput();syncMusic();}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){state.paused=true;clearInput();syncMusic();}});
   document.getElementById('pause').onclick=()=>{if(state.paused)resumeGame();else {clearInput();state.paused=true;canvas.focus({preventScroll:true});syncMusic();}};
-  document.getElementById('restart').onclick=()=>{state=C.createGame();loadedSave=false;if(weaponFX)weaponFX.clear();if(audioEngine)audioEngine.clear();clearWorldFeedback();recoil=landing=roomFade=shake=0;keys.clear();pressed.clear();saveProgress();resumeGame();};
+  document.getElementById('restart').onclick=()=>{state=C.createGame();loadedSave=false;if(weaponFX)weaponFX.clear();if(audioEngine)audioEngine.clear();clearWorldFeedback();crossing=null;viewY=40;recoil=landing=shake=0;keys.clear();pressed.clear();saveProgress();resumeGame();};
 
   const fullButton=document.getElementById('fullscreen'),shell=canvas.closest('.game-shell');
   function fullLabel(){fullButton.textContent=document.fullscreenElement===shell||shell.classList.contains('expanded-player')?'Exit fullscreen':'Fullscreen';}
@@ -226,8 +229,9 @@
     for(let i=0;i<8;i++){const x=(i*47+s.t*(i%2?2:-1)+s.room*19)%384,y=44+(i*31)%126+Math.sin(s.t*.8+i)*3;r(x,y,1,1,s.room>=8?'#75664d':'#416b62');}
     r(0,184,384,32,'#0b1820');
   }
-  function tile(b,metal=false){
-    if(E){E.drawSolid(ctx,b,state);return;}
+  function tile(b,s){
+    if(E){E.drawSolid(ctx,b,s);return;}
+    const metal=!!b.metal;
     // Continuous pale material edges identify collision surfaces against the quiet background.
     r(b.x,b.y,b.w,b.h,metal?'#3b4d49':'#263e40');r(b.x,b.y,b.w,2,metal?'#b0b29a':'#87a18a');
     if(b.h>3)r(b.x,b.y+2,b.w,2,metal?'#68796a':'#47675b');
@@ -569,7 +573,7 @@
     line(40,183,cx,183,wire);line(cx,183,cx,b.y+b.h,wire);
     const blocks=C.solids(s);
     for(const wall of blocks){
-      tile(wall,!!wall.metal);
+      tile(wall,s);
       if(wall.y<=24||wall.x<=0||wall.x>=368||wall.y>=200)continue;
       const x=wall.x,y=wall.y,w=wall.w,h=wall.h;
       r(x+1,y+1,w-2,2,'#b5a68a');r(x+2,y+3,w-4,h-5,'#5a645f');
@@ -779,14 +783,14 @@
     }
   }
   function sideScene(s,blocks){
-    backdrop(s);for(const b of blocks)tile(b,!!b.metal);
+    backdrop(s);for(const b of blocks)tile(b,s);
     if(s.room===0){
       // The backdrop supplies architecture; only real navigation markers are added.
       beacon(37,146,s.checkpoint===0);r(228,184,48,17,'#07121c');line(228,184,240,196,'#42606a');line(276,184,264,196,'#42606a');
       text('LOWER WORKS',225,152,palette.ochre,6);text('v  DROP  v',228,162,palette.ochre,6);
       text(s.flags.magnet?'HOLD UP TO CLIMB':'MAGNETIC WHEELS REQUIRED',s.flags.magnet?250:222,40,s.flags.magnet?palette.mint:'#c39057',6);
       arrow('UPPER ROUTE >',325,29);
-      if(s.flags.drained){arrow('< RETURN CHANNEL',279,188);if(s.p.climbing)text('JUMP TO KICK',267,80,palette.mint,6);}
+      if(s.flags.drained){text('DRAIN INCLINE [E]',C.DRAIN_LIFT.x-20,143,palette.mint,6);if(s.p.climbing)text('JUMP TO KICK',267,80,palette.mint,6);}
       dockReceiver(s);
       listeningDoor(C.SOUNDING.entry,'LISTENING CUT [E]',true);
     }
@@ -797,7 +801,7 @@
     }
     if(s.room===2){
       // Dry return route; the original backdrop supplies its machinery detail.
-      arrow('RETURN TO DOCK >',271,174);arrow('< APPROACH',5,158);text('OPTIONAL: JUMP + UP',228,32,palette.ochre,6);
+      arrow('DOCK LIFT >',318,151);arrow('< APPROACH',5,158);text('OPTIONAL: JUMP + UP',228,32,palette.ochre,6);
       const gate=C.DEPOT_GATE||{x:110,y:158,w:28,h:26};
       hatch(gate.x,gate.y,'DEPOT [E]');
       const trackOpen=s.flags.drained&&s.flags.magnet;
@@ -1030,7 +1034,7 @@
   function vaultScene(s){
     if(s.room===21){dispatchBooth(s);return;}
     interiorFloor(s);
-    for(const b of C.solids(s))tile(b,!!b.metal);
+    for(const b of C.solids(s))tile(b,s);
     interiorDoor(C.DOOR,s.room===7?'ACCESS [E]':s.room===10?'DEPOT [E]':'OUTSIDE [E]',true);
     if(s.room===6){
       // The panel pilot lamp shares the interlock state with the pressure door.
@@ -1253,7 +1257,7 @@
     ctx.restore();
   }
 
-  function waterReflections(s) {
+  function waterReflections(s,screenX) {
     if (s.room !== 1 || s.flags.drained) return;
     const {left, right} = C.APPROACH_PUDDLE;
     const surface = C.FLOOR - 2, view = renderViewY(s.room);
@@ -1269,7 +1273,7 @@
       for (let row=0; row<3; row++) {
         const drift=Math.round(Math.sin(s.t*3+row*.9));
         ctx.globalAlpha=.44-row*.1;
-        ctx.drawImage(canvas,x*2,(surface-view-2-row)*2,w*2,2,x+drift,surface+row,w,1);
+        ctx.drawImage(canvas,(x+screenX)*2,(surface-view-2-row)*2,w*2,2,x+drift,surface+row,w,1);
       }
       ctx.globalAlpha=.85;
       r(x+1,surface+1,Math.min(4,w),.5,'#a6d4c4');
@@ -1277,32 +1281,54 @@
     reflect(s.parked);for(const actor of s.enemies)reflect(actor);reflect(s.p);
     ctx.restore();
   }
-  function drawWorld(s){
-    ctx.save();ctx.beginPath();ctx.rect(0,25,384,176);ctx.clip();ctx.translate(0,-renderViewY(s.room));
+  function drawProjectile(shot,s){
+    if(weaponFX)weaponFX.drawShot(ctx,shot,s);else r(shot.x,shot.y,shot.w,shot.h,shot.enemy?palette.pink:palette.ochre);
+    if(shot.conductive){r(shot.x,shot.y+2,5,1,'#b4f0d8');r(shot.x+2,shot.y,1,5,'#eff9bc');}
+  }
+  function drawLandscape(s,showPlayer=true){
+    const view=navigation.cameraFrame(C,s);
+    const overhead=s.mode==='vault';
+    ctx.save();ctx.beginPath();ctx.rect(0,viewport.top,C.W,viewport.height);ctx.clip();
     if(shake>0&&!motionPreference?.matches){
       // Half-pixel offsets are whole pixels on the 2x canvas. HUD and menus stay still.
       const strength=Math.min(1.5,shake*10);
       ctx.translate(Math.round(Math.sin(s.t*67)*strength*2)/2,Math.round(Math.cos(s.t*82)*strength)/2);
     }
-    const overhead=s.mode==='vault',blocks=C.solids(s);
-    if(overhead)vaultScene(s);else sideScene(s,blocks);
+    ctx.translate(0,-renderViewY(s.room));
+    // Paint both pieces of terrain first. The player and projectiles can straddle their seam.
+    for(const layer of view.rooms){
+      const here=layer.room===s.room;
+      const region=here?s:C.previewRoom(s,layer.room);
+      const terrain=C.solids(region);
+      ctx.save();ctx.translate(layer.x,0);
+      ctx.beginPath();ctx.rect(0,-C.H,C.W,3*C.H);ctx.clip();
+      if(overhead)vaultScene(region);else sideScene(region,terrain);
+      if(!here){
+        ctx.fillStyle='#051822';
+        for(const e of region.enemies)contactShadow(e,terrain,false);
+        drawCollectibles(region);
+        for(const e of region.enemies)enemy(e);
+        for(const shot of region.shots)drawProjectile(shot,region);
+        repeaterDevice(region);
+      }
+      ctx.restore();
+    }
+    ctx.translate(-view.x,0);
+    const blocks=C.solids(s);
     drawContacts(s);
     ctx.save();ctx.fillStyle='#051822';
     if(s.parked&&!overhead)contactShadow(s.parked,blocks,false,true);
     for(const e of s.enemies)contactShadow(e,blocks,overhead);
-    contactShadow(s.p,blocks,overhead,s.mode==='rover');ctx.restore();
+    if(showPlayer)contactShadow(s.p,blocks,overhead,s.mode==='rover');ctx.restore();
     if(s.parked&&!overhead)rover({...s.parked,face:s.parked.face||1},s.flags.magnet,true);
     echoSurvey(s);
     ctx.save();
     drawCollectibles(s);
     if(weaponFX)weaponFX.drawTrails(ctx);
     for(const e of s.enemies)enemy(e);
-    for(const shot of s.shots){
-      if(weaponFX)weaponFX.drawShot(ctx,shot,s);else r(shot.x,shot.y,shot.w,shot.h,shot.enemy?palette.pink:palette.ochre);
-      if(shot.conductive){r(shot.x,shot.y+2,5,1,'#b4f0d8');r(shot.x+2,shot.y,1,5,'#eff9bc');}
-    }
+    for(const shot of s.shots)drawProjectile(shot,s);
     const steadyRecovery=motionPreference?.matches&&s.p.inv>0;
-    if(s.paused||s.p.inv<=0||steadyRecovery||Math.floor(s.t*14)%2===0){
+    if(showPlayer&&(s.paused||s.p.inv<=0||steadyRecovery||Math.floor(s.t*14)%2===0)){
       ctx.save();if(steadyRecovery)ctx.globalAlpha=.75;
       if(s.mode==='rover')rover(s.p,s.flags.magnet);else pilot(s.p,s.mode==='vault');
       ctx.restore();
@@ -1311,8 +1337,65 @@
     if(s.p.stunUntil>s.t)stunSparks(s.p,s.t);
     drawCues(s);
     if(weaponFX)weaponFX.draw(ctx,s,C.muzzle(s));ctx.restore();
-    waterReflections(s);ctx.restore();
-    if(roomFade>0)r(0,25,384,176,'#08121c'+Math.round(Math.min(.65,roomFade/.28)*255).toString(16).padStart(2,'0'));hud(s);
+    waterReflections(s,-view.x);ctx.restore();
+  }
+
+  function captureLandscape(){
+    const frame=document.createElement('canvas');
+    frame.width=canvas.width;frame.height=viewport.height*2;
+    frame.getContext('2d').drawImage(canvas,0,viewport.top*2,frame.width,frame.height,0,0,frame.width,frame.height);
+    return frame;
+  }
+
+  function drawIncline(fromX,fromY,toX,toY,car,progress){
+    // These stations are offset horizontally. The carriage follows the same
+    // sloping rails in either direction as the camera rises or descends.
+    ctx.save();ctx.globalAlpha=Math.min(1,progress*9,(1-progress)*9);
+    for(const side of [-13,13]){
+      line(fromX+side,fromY,toX+side,toY,'#17272d');
+      line(fromX+side+1,fromY,toX+side+1,toY,'#a79a78');
+    }
+    for(let tie=0;tie<=12;tie++){
+      const t=tie/12,x=fromX+(toX-fromX)*t,y=fromY+(toY-fromY)*t;
+      line(x-15,y,x+15,y,'#55656a');
+    }
+    const floor=car.y+car.h;
+    r(car.x-5,floor,car.w+10,4,'#34464a');
+    line(car.x-5,floor,car.x+car.w+4,floor,'#ddbd7b');
+    for(let i=0;i<car.w;i+=8)r(car.x+i,floor+1,4,2,'#b78651');
+    ctx.restore();
+  }
+
+  function drawWorld(s){
+    if(!crossing)drawLandscape(s);
+    else{
+      if(!crossing.arrival){
+        drawLandscape(s,!crossing.traveller);
+        crossing.arrival=captureLandscape();
+      }
+      const frame=navigation.transitionFrame(crossing.route,crossing.time/crossing.duration,crossing.reduced);
+      ctx.save();ctx.beginPath();ctx.rect(0,viewport.top,C.W,viewport.height);ctx.clip();
+      r(0,viewport.top,C.W,viewport.height,palette.deep);
+      ctx.drawImage(crossing.arrival,frame.arriving.x,viewport.top+frame.arriving.y,C.W,viewport.height);
+      ctx.globalAlpha=frame.departing.opacity;
+      ctx.drawImage(crossing.departure,frame.departing.x,viewport.top+frame.departing.y,C.W,viewport.height);
+      if(crossing.traveller){
+        // One vehicle crosses the threshold, even when both rooms are on screen.
+        const p=crossing.traveller,progress=crossing.time/crossing.duration;
+        const ease=progress*progress*(3-2*progress);
+        const toX=s.p.x-navigation.cameraFrame(C,s).x,toY=s.p.y-renderViewY(s.room);
+        ctx.globalAlpha=1;
+        const car={...s.p,x:p.x+(toX-p.x)*ease,y:p.y+(toY-p.y)*ease,face:p.face};
+        if(crossing.route.kind==='return'){
+          const half=car.w/2;
+          drawIncline(p.x+half+frame.departing.x,p.y+car.h+frame.departing.y,
+            toX+half+frame.arriving.x,toY+car.h+frame.arriving.y,car,progress);
+        }
+        rover(car,s.flags.magnet);
+      }
+      ctx.restore();
+    }
+    hud(s);
   }
   function draw(s){
     ctx.imageSmoothingEnabled=false;ctx.clearRect(0,0,C.W,C.H);
@@ -1334,14 +1417,42 @@
     const saveLabel=document.getElementById('save-status');if(saveLabel){const label=storageAvailable?'Progress saves at beacons and upgrades.':'Storage unavailable. Progress lasts for this session.';if(saveLabel.textContent!==label)saveLabel.textContent=label;}
     const padLabel=document.getElementById('controller-status');if(padLabel){const label=lastInput==='touch'?'Touch controls active. Slide the direction pad while holding an action.':padStatus.connected?(!started?'Controller connected · Click Play or Continue first':document.activeElement!==canvas?'Controller connected · Click the game to control':padStatus.armed?'Controller ready · A jump · X fire · Y charge · B interact':'Controller connected · release controls to continue'):'Keyboard ready · Press a controller button to connect';if(padLabel.textContent!==label)padLabel.textContent=label;}
   }
-  function events(s){
+  function targetViewY(s){
+    if(interior(s.room))return 0;
+    let target=Math.max(-20,Math.min(40,(s.p.y-90)/72*40));
+    if(s.room===5)target=Math.min(target,9);
+    if(s.mode==='rover'){
+      const muzzle=C.muzzle(s);
+      if(muzzle.dy<0)target=Math.min(target,muzzle.y-30);
+    }
+    return target;
+  }
+
+  function events(s,from,before){
     let save=false;
+    const recovery=s.events.some(e=>e.type==='recovery'||e.type==='death');
     for(const e of s.events){
       if(['checkpoint','upgrade','health-upgrade','win','room','destroy','signal','relay','receiver-recorded','bell-break'].includes(e.type))save=true;
       const x=Number.isFinite(e.x)?e.x:s.p.x+s.p.w/2,y=Number.isFinite(e.y)?e.y:s.p.y+8;
       const effect={...e,x,y,coil:!!s.flags.pulseCoil,pilot:e.pilot??(s.mode!=='rover')};
       if(e.type==='jump')effect.pool=shallowWater(s,y);
-      if(e.type==='room'&&audioEngine)audioEngine.clear();
+      if(e.type==='room'){
+        const route=recovery?null:C.passage(from,s.room);
+        if(route?.style!=='scroll'){
+          shake=0;
+          if(audioEngine)audioEngine.clear();
+          if(route&&started){
+            const reduced=!!motionPreference?.matches;
+            let traveller=null;
+            if(!reduced&&before?.mode==='rover'&&s.mode==='rover'&&route.style!=='hatch'){
+              traveller={x:before.p.x-navigation.cameraFrame(C,before).x,y:before.p.y-renderViewY(from),face:before.p.face};
+              drawLandscape(before,false);
+            }
+            crossing={route,reduced,time:0,duration:navigation.transitionDuration(route,reduced),departure:captureLandscape(),arrival:null,traveller};
+          }else crossing=null;
+          viewY=targetViewY(s);
+        }
+      }
       recordCue(effect,s);
       if(weaponFX)weaponFX.emit(effect,s);
       const heard=audioEngine&&audioEngine.play(effect);
@@ -1358,7 +1469,6 @@
       if(e.type==='hurt')shake=.14;
       if((e.type==='charge-shot'&&!effect.pilot)||e.type==='bell-break')shake=Math.max(shake,.08);
       if(e.type==='charge-shot'||e.type==='destroy'||e.type==='hurt'){if(music&&music.duck)music.duck(e.type==='destroy'?.55:.72,e.type==='destroy'?.24:.14);}
-      if(e.type==='room'){roomFade=.28;shake=0;if(interior(s.room))viewY=0;}
     }
     if(save)saveProgress();
   }
@@ -1401,11 +1511,21 @@
       const previous=state.p,x0=previous.x,y0=previous.y;
       const grounded=previous.grounded,fallSpeed=previous.vy,room=state.room,actions=input();
       if(actions.pausePressed&&!state.paused||actions.mapPressed&&!state.map){cancelInputCharge();touch?.clear();actions.charge=false;}
-      C.step(state,actions,1/60);if(!state.paused)started=true;events(state);pressed.clear();
+      if(crossing&&!actions.recoverPressed){
+        if(actions.pausePressed)state.paused=!state.paused;
+        if(actions.mapPressed)state.map=!state.map;
+        if(!state.paused&&!state.map){
+          crossing.time+=1/60;
+          if(crossing.time>=crossing.duration)crossing=null;
+        }
+        pressed.clear();syncMusic();accumulator-=1/60;continue;
+      }
+      const atThreshold=actions.interactPressed||previous.x<6||previous.x+previous.w>C.W-6||previous.y>194;
+      const before=atThreshold?{...state,p:{...previous}}:null;
+      C.step(state,actions,1/60);if(!state.paused)started=true;events(state,room,before);pressed.clear();
       if(!state.paused&&!state.map){
         movementContact(state,previous,x0,y0,room);
-        const targetViewY=interior(state.room)?0:Math.max(-20,Math.min(40,(state.p.y-90)/72*40));viewY+=(targetViewY-viewY)*.12;if(Math.abs(targetViewY-viewY)<.02)viewY=targetViewY;
-        if(state.room===5)viewY=Math.min(viewY,9);
+        const target=targetViewY(state);viewY+=(target-viewY)*.12;if(Math.abs(target-viewY)<.02)viewY=target;
         if(state.mode==='rover'){const aimMuzzle=C.muzzle(state);if(aimMuzzle.dy<0)viewY=Math.min(viewY,aimMuzzle.y-30);}
         if(state.mode!=='vault'&&!grounded&&state.p.grounded&&fallSpeed>30&&room===state.room){
           landing=.12;
@@ -1415,7 +1535,7 @@
           const effect={type:'land',x,y,pool,wet:!!pool&&x>=pool.left&&x<=pool.right,metal,pilot:state.mode==='pilot'};
           if(weaponFX)weaponFX.emit(effect,state);if(audioEngine)audioEngine.play(effect);
         }
-        recoil=Math.max(0,recoil-1/60);landing=Math.max(0,landing-1/60);roomFade=Math.max(0,roomFade-1/60);shake=Math.max(0,shake-1/60);
+        recoil=Math.max(0,recoil-1/60);landing=Math.max(0,landing-1/60);shake=Math.max(0,shake-1/60);
         emission+=1/60;if(emission>.12&&state.mode==='rover'&&!state.won){
           emission=0;
           if(weaponFX&&Math.abs(state.p.vx)>30&&state.p.grounded){
@@ -1431,6 +1551,6 @@
     }
     draw(state);requestAnimationFrame(tick);
   }
-  if(new URLSearchParams(location.search).has('test')) window.__deepRelay={get state(){return state;},get controls(){return{source:lastInput,chargeBlocked,...padStatus};},get viewY(){return renderViewY(state.room);},get camera(){return{x:0,y:renderViewY(state.room),zoom:2,viewport:{top:25,bottom:201}};},environment:E,hud:HUD,core:C,music,audio:audioEngine,weaponFX,weaponAssets:WFX,sprites:S,step:(i,dt)=>C.step(state,i,dt),draw:()=>draw(state),worldToScreen:(x,y)=>({x,y:y-renderViewY(state.room)})};
+  if(new URLSearchParams(location.search).has('test')) window.__deepRelay={get state(){return state;},get controls(){return{source:lastInput,chargeBlocked,...padStatus};},get viewY(){return renderViewY(state.room);},get camera(){return{...navigation.cameraFrame(C,state),y:renderViewY(state.room),zoom:2,viewport:{top:25,bottom:201}};},get crossing(){return crossing&&{style:crossing.route.style,progress:crossing.time/crossing.duration};},environment:E,hud:HUD,core:C,music,audio:audioEngine,weaponFX,weaponAssets:WFX,sprites:S,step:(i,dt)=>C.step(state,i,dt),draw:()=>draw(state),worldToScreen:(x,y)=>({x:x-navigation.cameraFrame(C,state).x,y:y-renderViewY(state.room)})};
   requestAnimationFrame(tick);
 })();

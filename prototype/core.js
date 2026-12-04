@@ -16,9 +16,45 @@
     'LISTENING CUT','BELL FOUNDRY','SOUNDING WELL'
   ];
   const ROOM_COUNT=NAMES.length;
-  const ROOM_LINKS=[{a:0,b:1,kind:'drop'},{a:1,b:2},{a:2,b:0,kind:'return'},{a:0,b:3,kind:'magnet'},{a:3,b:4,kind:'magnet'},{a:4,b:5,kind:'magnet'},{a:1,b:6,kind:'hatch'},{a:6,b:7,kind:'hatch'},{a:2,b:8,kind:'gate'},{a:8,b:9},{a:9,b:10,kind:'hatch'},{a:8,b:11,kind:'gate'},{a:11,b:12,kind:'magnet'},{a:12,b:13,kind:'jump'},{a:4,b:14,kind:'gate'},{a:14,b:15},{a:15,b:16,kind:'combat'},{a:16,b:17,kind:'magnet'},{a:17,b:18,kind:'jump'},{a:18,b:19,kind:'combat'},{a:19,b:11,kind:'relay'}];
-  ROOM_LINKS.push({a:2,b:20,kind:'gate'},{a:20,b:21,kind:'hatch'},{a:20,b:22},{a:22,b:23},{a:23,b:24,kind:'coupler'},{a:24,b:25,kind:'jump'},{a:25,b:3,kind:'yard-power'});
-  ROOM_LINKS.push({a:0,b:26,kind:'gate'},{a:26,b:27},{a:27,b:28,kind:'bell-wall'},{a:28,b:0,kind:'echo-lift'});
+  // Each strip is one continuous run. The local collision coordinates repeat
+  // every W pixels so existing puzzles, encounter geometry and saves still fit.
+  const ROUTE_STRIPS=[[1,2],[8,9],[12,13],[14,15,16],[17,18,19],[20,22,23,24,25],[26,27,28]];
+  const roadRules={
+    1:['gate',s=>s.flags.drained],12:['jump'],15:['combat',s=>s.defeated.includes('lantern-turret')],
+    17:['jump'],18:['combat',s=>CANOPY_RELAY_REQUIRED.slice(1).every(id=>s.defeated.includes(id))],
+    23:['coupler',s=>s.flags.yardCoupler],24:['jump'],27:['bell-wall',s=>s.flags.bellWall]
+  };
+  const magnetReady=s=>s.flags.magnet&&s.flags.drained;
+  function link(a,b,kind,style,dx,dy,open,oneWay=false){return {a,b,kind,style,dx,dy,open,oneWay};}
+  const ROOM_LINKS=[
+    link(0,1,'drop','lift',0,1,null,true), link(2,0,'return','lift',0,-1,s=>s.flags.drained),
+    link(0,3,'magnet','ledge',1,0,magnetReady), link(3,4,'magnet','ledge',1,0,magnetReady),
+    link(4,5,'magnet','ledge',1,0,magnetReady), link(1,6,'hatch','hatch',0,1),
+    link(6,7,'hatch','hatch',1,0,s=>s.flags.accessClear||s.flags.drained),
+    link(2,8,'gate','gate',0,1,s=>s.flags.drained), link(9,10,'hatch','hatch',0,1,s=>s.flags.depotClear),
+    link(8,11,'gate','gate',0,1,magnetReady), link(11,12,'magnet','ledge',1,0,magnetReady),
+    link(4,14,'gate','lift',0,-1,magnetReady), link(16,17,'magnet','ledge',1,0,magnetReady),
+    link(19,11,'relay','gate',0,1,s=>s.flags.canopyRelay), link(2,20,'gate','gate',0,-1,magnetReady),
+    link(20,21,'hatch','hatch',0,1), link(25,3,'yard-power','gate',0,1,s=>s.flags.yardPower),
+    link(0,26,'gate','gate',0,1), link(28,0,'echo-lift','lift',0,-1,s=>s.flags.echoLens,true)
+  ];
+  const westRoom=[],eastRoom=[],passages=new Map();
+  for(const strip of ROUTE_STRIPS)for(let i=1;i<strip.length;i++){
+    const a=strip[i-1],b=strip[i],[kind,open]=roadRules[a]||['road'];
+    eastRoom[a]=b;westRoom[b]=a;
+    ROOM_LINKS.push(link(a,b,kind,'scroll',1,0,open));
+  }
+  for(const edge of ROOM_LINKS){
+    passages.set(edge.a*ROOM_COUNT+edge.b,{...edge,from:edge.a,to:edge.b});
+    if(!edge.oneWay)passages.set(edge.b*ROOM_COUNT+edge.a,{
+      ...edge,from:edge.b,to:edge.a,dx:-edge.dx||0,dy:-edge.dy||0
+    });
+  }
+  function passage(from,to){return passages.get(from*ROOM_COUNT+to)||null;}
+  function passageOpen(s,from,to){
+    const route=passage(from,to);
+    return !!route&&(!route.open||route.open(s));
+  }
   const isInterior=room=>room===6||room===7||room===10||room===21;
   const HATCH={x:166,y:160,w:24,h:24};
   const APPROACH_PUDDLE={left:226,right:318,warning:0.45,afterglow:0.25};
@@ -28,6 +64,7 @@
   const CHASSIS={x:300,y:48,w:12,h:12};
   const DRAIN_CACHE={x:100,y:68,w:12,h:12};
   const DEPOT_GATE={x:110,y:158,w:28,h:26};
+  const DRAIN_LIFT={x:190,y:158,w:26,h:26};
   const DEPOT_HATCH={x:318,y:160,w:24,h:24};
   const COIL_NODES=[{id:'west',x:68,y:142,w:18,h:18},{id:'north',x:170,y:58,w:18,h:18},{id:'east',x:300,y:142,w:18,h:18}];
   const COIL_CONSOLE={x:184,y:104,w:24,h:24};
@@ -130,7 +167,7 @@
   function say(s,message,time=5){s.message=message;s.messageTime=time;s.events.push({type:'message',message});}
   function roomEnemies(room,s){
     let list=[];
-    if(room===0)list=[{id:'dock-beetle',kind:'beetle',x:194,y:166,w:16,h:18,hp:2,vx:-20,min:188,max:210,t:0}];
+    if(room===0)list=[{id:'dock-beetle',kind:'beetle',x:151,y:142,w:16,h:18,hp:2,vx:-20,min:138,max:166,t:0}];
     if(room===1)list=[{id:'approach-beetle',kind:'beetle',x:268,y:166,w:16,h:18,hp:2,vx:26,min:220,max:302,t:0},{id:'approach-jelly',kind:'jelly',x:302,y:104,baseY:104,w:14,h:17,hp:2,vx:0,t:0}];
     if(room===4)list=[{id:'gantry-beetle',kind:'beetle',x:92,y:166,w:16,h:18,hp:2,vx:22,min:70,max:140,t:0},{id:'gantry-jelly',kind:'jelly',x:296,y:84,baseY:84,w:14,h:17,hp:2,vx:0,t:0}];
     // The base cannon should reach the alternating relay and return sweep before winning.
@@ -170,7 +207,10 @@
     const gap=s.room===12?CONDENSER_GAP:s.room===17?CANOPY_GAP:s.room===24?YARD.gap:null;
     const blocks=s.room===0?[{x:0,y:FLOOR,w:228,h:32},{x:276,y:FLOOR,w:108,h:32}]:gap?[{x:0,y:FLOOR,w:gap.x,h:32},{x:gap.x+gap.w,y:FLOOR,w:W-gap.x-gap.w,h:32}]:[{x:0,y:FLOOR,w:384,h:32}];
     if(s.room===0)blocks.push({x:136,y:160,w:48,h:24},{x:320,y:56,w:16,h:128,metal:true},{x:336,y:56,w:48,h:12,metal:true});
-    if(s.room===1&&!s.flags.drained)blocks.push({x:334,y:104,w:16,h:80});
+    if(s.room===1){
+      blocks.push({x:212,y:82,w:80,h:7,metal:true});
+      if(!s.flags.drained)blocks.push({x:334,y:32,w:16,h:FLOOR-32});
+    }
     if(s.room===2)blocks.push({x:236,y:64,w:16,h:88,metal:true},{x:252,y:64,w:80,h:10,metal:true},{x:91,y:80,w:42,h:7,metal:true});
     if(s.room===3)blocks.push({x:216,y:104,w:16,h:80,metal:true},{x:232,y:104,w:152,h:12,metal:true});
     if(s.room===4)blocks.push({x:184,y:96,w:16,h:88,metal:true},{x:200,y:96,w:184,h:12,metal:true});
@@ -204,18 +244,47 @@
     s.checkpoint=room;s.hp.rover=maxHealth(s);s.hp.pilot=4;
     s.events.push({type:'checkpoint'});say(s,'Service beacon active. Progress and upgrades secured.',4);
   }
-  function enterRoom(s,room,x=48,y=isInterior(room)?160:GROUND_Y,mode){
+  function freshRoom(s,room,x){
+    return {
+      enemies:roomEnemies(room,s),pickups:[],shots:[],puddle:null,repeater:null,bellFlash:0,
+      arc:room===23&&!s.flags.yardCoupler?{phase:'idle',t:0,targetX:x,targetY:FLOOR-13,lured:false,locked:false}:null
+    };
+  }
+  function stripRoom(s,room){
+    if(room===s.room)return s;
+    const rooms=s.stripRooms||(s.stripRooms={});
+    return rooms[room]||(rooms[room]=freshRoom(s,room,W/2));
+  }
+  function previewRoom(s,room){
+    if(room===s.room)return s;
+    const local=s.stripRooms?.[room]||freshRoom(s,room,W/2);
+    const p={...s.p,x:westRoom[s.room]===room?s.p.x+W:eastRoom[s.room]===room?s.p.x-W:-W};
+    return {...s,...local,room,p,mode:isInterior(room)?'vault':'rover',parked:s.outside?.room===room?s.parked:null,
+      outside:null,receiver:room===0?newReceiver():s.receiver,events:[]};
+  }
+  function crossStrip(s,room,dir){
+    const p=s.p,charge=s.charge,charging=s.charging;
+    const rooms=s.stripRooms||(s.stripRooms={});
+    rooms[s.room]={enemies:s.enemies,pickups:s.pickups,shots:s.shots,puddle:s.puddle,
+      repeater:s.repeater,bellFlash:s.bellFlash,arc:s.arc};
+    p.x-=dir*W;
+    enterRoom(s,room,p.x,p.y,'rover',rooms);
+    s.p=p;s.charge=charge;s.charging=charging;
+  }
+  function enterRoom(s,room,x=48,y=isInterior(room)?160:GROUND_Y,mode,stripRooms=null){
     if(!Number.isInteger(room)||room<0||room>=NAMES.length)throw new Error('Unknown room');
-    s.room=room;s.mode=mode||(isInterior(room)?'vault':'rover');s.p=actor(s.mode,x,y);s.enemies=roomEnemies(room,s);s.shots=[];s.pickups=[];s.charge=0;s.charging=false;
+    const from=s.room,face=s.p.face;
+    s.room=room;s.mode=mode||(isInterior(room)?'vault':'rover');s.p=actor(s.mode,x,y);
+    if(s.mode==='rover'&&passage(from,room))s.p.face=s.p.aimX=face;
+    s.stripRooms=stripRooms;
+    Object.assign(s,stripRooms?.[room]||freshRoom(s,room,x));
+    if(stripRooms)delete stripRooms[room];
+    s.charge=0;s.charging=false;
     s.receiver=newReceiver();
-    s.puddle=null;
-    s.bellFlash=0;
-    s.repeater=null;
-    s.arc=room===23&&!s.flags.yardCoupler?{phase:'idle',t:0,targetX:x,targetY:FLOOR-13,lured:false,locked:false}:null;
     if(!s.visited.includes(room))s.visited.push(room);
-    s.events.push({type:'room',room});
+    s.events.push({type:'room',from,room});
     if(room===1){activateBeacon(s,1);say(s,s.flags.magnet?'The sump is drained. Drive right into Drain Channel.':'Cyan hatch: exit rover [E], then enter on foot [E].',7);}
-    if(room===2)say(s,'Dock right. Depot and Switchyard gates [E] on the channel floor.',6);
+    if(room===2)say(s,'Dock lift at the east end. Depot and Switchyard gates [E] on the channel floor.',6);
     if(room===0&&s.flags.magnet){
       s.receiver.dockFlash=0.5;
       say(s,s.flags.dockAnswered?'The grate glows beside the striped wall.':'The receiver wakes. Try a short burst.',6);
@@ -347,6 +416,9 @@
     if(s.room===0&&near(p,SOUNDING.entry,22)){
       enterRoom(s,26,16,GROUND_Y);return;
     }
+    if(s.room===0&&s.flags.drained&&near(p,DRAIN_LIFT,22)){
+      enterRoom(s,2,W-ROVER_W-6,GROUND_Y);s.p.face=-1;s.p.aimX=-1;return;
+    }
     if(s.room===27&&near(p,SOUNDING.bell,34)){ringBell(s);return;}
     if(s.room===28&&near(p,SOUNDING.lens,32)){
       if(!s.flags.echoLens&&s.flags.bellWall){
@@ -428,6 +500,7 @@
     const position=CHECKPOINTS[s.checkpoint]||CHECKPOINTS[0];
     s.parked=null;s.outside=null;s.hp={rover:maxHealth(s),pilot:4};s.won=false;s.paused=false;s.map=false;s.shootCooldown=0;
     enterRoom(s,CHECKPOINTS[s.checkpoint]?s.checkpoint:0,position.x,position.y,'rover');s.p.inv=1.2;
+    s.events.push({type:'recovery'});
     say(s,'Recovered at service beacon. Installed upgrades retained.',5);return s;
   }
   function damage(s,amount=1){
@@ -639,7 +712,48 @@
     }
     return e.sweep&&overlap(e.sweep,s.p)&&damage(s);
   }
+  function movePatrol(e,dt){
+    if(e.kind==='beetle'){
+      e.phase=e.t%2.8>2.3?'tell':'patrol';
+      e.x+=e.vx*dt;
+      if(e.x<e.min||e.x>e.max){e.x=Math.max(e.min,Math.min(e.max,e.x));e.vx*=-1;}
+    }else if(e.kind==='jelly'){
+      e.phase=e.t%2.8>2.25?'tell':'float';
+      e.y=(e.baseY||104)+Math.sin(e.t*2)*13;
+    }
+  }
+  function moveSkimmer(e,dt,room,targetX,decoy){
+    const cycle=e.t%3.6,previous=(e.t-dt)%3.6;
+    e.phase=cycle<1.8?'float':cycle<2.45?'tell':'attack';
+    if(cycle<1.8){
+      e.x+=(e.baseX-e.x)*Math.min(1,dt*3);
+      e.y=e.baseY+Math.sin(e.t*2.5)*8;
+    }else if(cycle<2.45){
+      e.y=e.baseY;
+      if(previous<1.8){
+        const leftLimit=room===24&&!decoy?YARD.gap.x:35;
+        e.targetX=Math.max(leftLimit,Math.min(330,decoy?decoy.x-e.w/2:targetX));
+      }
+    }else if(cycle<3.05){
+      e.x+=(e.targetX-e.x)*Math.min(1,dt*4);
+      e.y=Math.min(FLOOR-e.h,e.y+125*dt);
+    }else e.y=Math.max(e.baseY,e.y-145*dt);
+  }
+  function updateNearbyPatrols(s,dt){
+    // At most one adjoining chunk is visible in a one-screen viewport.
+    const room=s.p.x+s.p.w/2<W/2?westRoom[s.room]:eastRoom[s.room];
+    if(room===undefined)return;
+    const local=stripRoom(s,room);
+    for(const e of local.enemies){
+      if(e.kind!=='beetle'&&e.kind!=='jelly'&&e.kind!=='skimmer')continue;
+      e.t+=dt;e.hitTimer=Math.max(0,(e.hitTimer||0)-dt);
+      if(e.stunUntil>s.t){e.phase='stunned';continue;}
+      if(e.kind==='skimmer')moveSkimmer(e,dt,room,e.baseX,local.repeater);
+      else movePatrol(e,dt);
+    }
+  }
   function updateEnemies(s,dt){
+    updateNearbyPatrols(s,dt);
     for(const e of s.enemies){
       e.t+=dt;e.hitTimer=Math.max(0,(e.hitTimer||0)-dt);
       if(e.kind==='bellback'){
@@ -648,27 +762,9 @@
         continue;
       }
       if(e.stunUntil>s.t){e.phase='stunned';continue;}
-      if(e.kind==='beetle'){e.phase=e.t%2.8>2.3?'tell':'patrol';e.x+=e.vx*dt;if(e.x<e.min||e.x>e.max){e.x=Math.max(e.min,Math.min(e.max,e.x));e.vx*=-1;}}
-      if(e.kind==='jelly'){
-        e.phase=e.t%2.8>2.25?'tell':'float';
-        e.y=(e.baseY||104)+Math.sin(e.t*2)*13;
-        if(Math.floor((e.t-dt)/2.8)!==Math.floor(e.t/2.8))fireJellyBolt(s,e);
-      }
-      if(e.kind==='skimmer'){
-        const cycle=e.t%3.6,previous=(e.t-dt)%3.6;
-        e.phase=cycle<1.8?'float':cycle<2.45?'tell':'attack';
-        if(cycle<1.8){e.x+=(e.baseX-e.x)*Math.min(1,dt*3);e.y=e.baseY+Math.sin(e.t*2.5)*8;}
-        else if(cycle<2.45){
-          e.y=e.baseY;
-          if(previous<1.8){
-            const target=s.repeater?s.repeater.x-e.w/2:s.p.x;
-            const leftLimit=s.room===24&&!s.repeater?YARD.gap.x:35;
-            e.targetX=Math.max(leftLimit,Math.min(330,target));
-          }
-        }
-        else if(cycle<3.05){e.x+=(e.targetX-e.x)*Math.min(1,dt*4);e.y=Math.min(FLOOR-e.h,e.y+125*dt);}
-        else e.y=Math.max(e.baseY,e.y-145*dt);
-      }
+      movePatrol(e,dt);
+      if(e.kind==='jelly'&&Math.floor((e.t-dt)/2.8)!==Math.floor(e.t/2.8))fireJellyBolt(s,e);
+      if(e.kind==='skimmer')moveSkimmer(e,dt,s.room,s.p.x,s.repeater);
       if(e.kind==='drone'){
         e.phase='chase';
         const target=s.repeater||s.p;
@@ -718,7 +814,7 @@
     }
     return false;
   }
-  function updateShots(s,dt){
+  function resolveShots(s,playerState){
     const blocks=solids(s);
     function burst(shot,target){
       if(!shot.shockwave)return;
@@ -729,7 +825,6 @@
       }
     }
     for(const shot of s.shots){
-      shot.x+=shot.vx*dt;shot.y+=shot.vy*dt;shot.life-=dt;
       if(s.room===27&&!shot.enemy&&overlap(shot,SOUNDING.bell)){shot.life=0;ringBell(s,!!shot.charged);continue;}
       if(s.arc&&overlap(shot,YARD.coupler)){
         shot.life=0;
@@ -753,7 +848,7 @@
         burst(shot);
       }
       if(shot.life<=0)continue;
-      if(shot.enemy){if(overlap(shot,s.p)){shot.life=0;if(damage(s))return;}}
+      if(shot.enemy){if(overlap(shot,s.p)){shot.life=0;if(damage(playerState))return true;}}
       else for(const e of s.enemies){
         const relayContact=e.kind==='boss'&&overlap(shot,e.relay);
         if(e.hp<=0||!relayContact&&!overlap(shot,e))continue;
@@ -774,13 +869,69 @@
       s.events.push({type:'destroy',x:e.x+e.w/2,y:e.y+e.h/2,kind:e.kind,material:e.kind==='jelly'?'organic':'metal',size:Math.max(e.w,e.h)});
       if(e.kind!=='boss')s.pickups.push({id:'repair-'+(e.id||s.t),kind:'repair',room:s.room,x:e.x+e.w/2-4,y:e.kind==='ceiling-turret'?FLOOR-8:e.y+e.h/2-4,w:8,h:8,amount:1,life:14});
       if(e.kind==='boss'){s.flags.boss=true;s.won=true;say(s,'RELAY RESTORED. Press E to keep exploring.',12);s.events.push({type:'win'});}
-      if(e.kind==='crusher'){s.flags.depotClear=true;activateBeacon(s,9);s.events.push({type:'upgrade'});say(s,'CRUSHER SILENCED. Depot beacon secured. Park by the cyan hatch and enter [E].',9);}
+      if(e.kind==='crusher'){
+        s.flags.depotClear=true;s.events.push({type:'upgrade'});
+        if(s===playerState){activateBeacon(s,9);say(s,'CRUSHER SILENCED. Depot beacon secured. Park by the cyan hatch and enter [E].',9);}
+        else say(s,'CRUSHER SILENCED. The depot beacon and cyan hatch are open.',8);
+      }
       if(e.kind==='warden'){s.flags.wardenClear=true;s.events.push({type:'upgrade'});say(s,'CONDENSER WARDEN silent. Cooling Jacket console unlocked on the right [E].',8);}
     }
     // Upward aiming can put a real muzzle above the original fixed HUD line.
     // Retain that shot through the camera's upper margin, then cull it off-world.
     s.enemies=s.enemies.filter(e=>e.hp>0);s.shots=s.shots.filter(q=>q.life>0&&q.x>-20&&q.x<404&&q.y>-96&&q.y<216);
     if(s.room===6&&!s.flags.accessClear&&s.enemies.length===0){s.flags.accessClear=true;s.events.push({type:'upgrade'});say(s,'Service Access clear. Upper-right door [E] leads to Pump Control.',7);}
+  }
+  function advanceShot(shot,dt){
+    shot.x+=shot.vx*dt;shot.y+=shot.vy*dt;shot.life-=dt;
+  }
+  function updateShots(s,dt){
+    const strip=ROUTE_STRIPS.find(rooms=>rooms.includes(s.room));
+    if(!strip){
+      for(const shot of s.shots)advanceShot(shot,dt);
+      resolveShots(s,s);return;
+    }
+    // Group after moving every shot exactly once, even when the rover changes
+    // chunks or a new muzzle starts on the far side of a seam.
+    const batches=new Map([[s.room,[]]]);
+    const shotsFor=room=>{
+      if(!batches.has(room))batches.set(room,[]);
+      return batches.get(room);
+    };
+    for(const room of strip){
+      const resident=room===s.room?s:s.stripRooms?.[room];
+      if(!resident?.shots.length)continue;
+      shotsFor(room);
+      for(const shot of resident.shots){
+        advanceShot(shot,dt);
+        if(shot.life<=0)continue;
+        const center=shot.x+shot.w/2;
+        const dir=center<0?-1:center>=W?1:0;
+        const next=dir<0?westRoom[room]:dir>0?eastRoom[room]:undefined;
+        if(next!==undefined){
+          if(!passageOpen(s,room,next))continue;
+          shot.x-=dir*W;
+          shotsFor(next).push(shot);
+        }else shotsFor(room).push(shot);
+      }
+    }
+    const activeIndex=strip.indexOf(s.room);
+    for(const [room,shots] of batches){
+      const resident=stripRoom(s,room);
+      resident.shots=shots;
+      const offset=(strip.indexOf(room)-activeIndex)*W;
+      // Collision uses the projectile's room, including its live targets and
+      // machinery. Damage always acts on the actual pilot/rover and checkpoint.
+      const view=room===s.room?s:{...s,...resident,room,p:{...s.p,x:s.p.x-offset},events:[]};
+      if(resolveShots(view,s))return;
+      if(view===s)continue;
+      resident.enemies=view.enemies;resident.shots=view.shots;
+      resident.bellFlash=view.bellFlash;resident.arc=view.arc;resident.puddle=view.puddle;
+      for(const event of view.events){
+        if(Number.isFinite(event.x))event.x+=offset;
+        s.events.push(event);
+        if(event.type==='message'){s.message=view.message;s.messageTime=view.messageTime;}
+      }
+    }
   }
   function updateCollectibles(s,dt){
     if(s.mode==='rover')for(const signal of SIGNALS)if(signal.room===s.room&&!s.signals.includes(signal.id)&&overlap(s.p,signal)){
@@ -797,64 +948,64 @@
     }
     s.pickups=s.pickups.filter(item=>item.life>0);
   }
+  // Return to the actual branch mouth. The climbing exits also enforce the
+  // wheel height at the lip, including when approaching from below a ledge.
+  const westExits={
+    3:{to:0,x:W-ROVER_W-4,y:56-ROVER_H},4:{to:3,x:W-ROVER_W-4,y:104-ROVER_H},
+    5:{to:4,x:W-ROVER_W-4,y:96-ROVER_H},8:{to:2,door:DEPOT_GATE},11:{to:8,door:MOSS_GATE},
+    12:{to:11,x:W-ROVER_W-4,y:112-ROVER_H},14:{to:4,door:CANOPY_GATE,y:96-ROVER_H},
+    17:{to:16,x:W-ROVER_W-4,y:108-ROVER_H},20:{to:2,door:YARD.entry},
+    26:{to:0,door:SOUNDING.entry,beacon:true}
+  };
+  const eastExits={
+    0:{to:3,height:60,hint:'The upper route needs magnetic wheels. Explore the lower works.'},
+    2:{to:0,door:DRAIN_LIFT},3:{to:4,height:108},4:{to:5,height:100},
+    11:{to:12,height:116,hint:'Climb the striped wall to the upper condenser exit.'},
+    16:{to:17,height:112,hint:'Use magnetic wheels on the striped trunk to reach Glassroot Span.'},
+    19:{to:11,door:CANOPY_MOSS_GATE,hint:'The Mossworks shutter needs the Canopy relay [E].'},
+    25:{to:3,door:YARD.returnGate}
+  };
+  function useEdgeExit(s,dir){
+    const west=dir<0,p=s.p,exit=(west?westExits:eastExits)[s.room];
+    p.x=west?0:W-p.w;
+    if(s.mode!=='rover'){
+      if(!west)say(s,'Bring your rover to cross into the next room.');
+      return false;
+    }
+    if(!exit)return false;
+    if(!passageOpen(s,s.room,exit.to)||(exit.height!==undefined&&p.y+p.h>exit.height)){
+      if(exit.hint&&(s.message!==exit.hint||s.messageTime<=0))say(s,exit.hint,3);
+      return false;
+    }
+    const x=exit.door?exit.door.x+(exit.door.w-p.w)/2:exit.x??8;
+    enterRoom(s,exit.to,x,exit.y??GROUND_Y);
+    if(exit.beacon)activateBeacon(s,exit.to);
+    return true;
+  }
   function sideTransitions(s,dx){
     const p=s.p;
     if(p.y>202){
-      if(s.mode==='rover'&&s.room===0){enterRoom(s,1,42,GROUND_Y);return true;}
+      if(s.mode==='rover'&&s.room===0){
+        const x=Math.max(212,Math.min(292-p.w,p.x)),fall=p.vy,heading=p.face;
+        enterRoom(s,1,x,0);s.p.vy=fall;s.p.face=s.p.aimX=heading;return true;
+      }
       if(s.room===12||s.room===17||s.room===24){s.deaths++;recover(s);s.events.push({type:'death'});return true;}
       recover(s);return true;
     }
-    if(p.x<0){
-      if(s.mode==='rover'){
-        if(s.room===26){enterRoom(s,0,85,GROUND_Y);activateBeacon(s,0);return true;}
-        if(s.room===27||s.room===28){enterRoom(s,s.room-1,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===20){enterRoom(s,2,197,GROUND_Y);return true;}
-        if(s.room>=22&&s.room<=25){enterRoom(s,s.room===22?20:s.room-1,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===2){enterRoom(s,1,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===3){enterRoom(s,0,W-ROVER_W-4,56-ROVER_H);return true;}
-        if(s.room===4){enterRoom(s,3,W-ROVER_W-4,104-ROVER_H);return true;}
-        if(s.room===5){enterRoom(s,4,W-ROVER_W-4,96-ROVER_H);return true;}
-        if(s.room===8){enterRoom(s,2,140,GROUND_Y);return true;}
-        if(s.room===9){enterRoom(s,8,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===11){enterRoom(s,8,116,GROUND_Y);return true;}
-        if(s.room===12){enterRoom(s,11,W-ROVER_W-4,112-ROVER_H);return true;}
-        if(s.room===13){enterRoom(s,12,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===14){enterRoom(s,4,236,96-ROVER_H);return true;}
-        if(s.room===15){enterRoom(s,14,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===16){enterRoom(s,15,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===17){enterRoom(s,16,W-ROVER_W-4,108-ROVER_H);return true;}
-        if(s.room===18){enterRoom(s,17,W-ROVER_W-4,GROUND_Y);return true;}
-        if(s.room===19){enterRoom(s,18,CANOPY_RELAY_REQUIRED.slice(1).every(id=>s.defeated.includes(id))?W-ROVER_W-4:294,GROUND_Y);return true;}
-      }
+    const cx=p.x+p.w/2;
+    const west=westRoom[s.room],east=eastRoom[s.room];
+    if(s.mode==='rover'&&west!==undefined&&cx<0){
+      if(passageOpen(s,s.room,west)){crossStrip(s,west,-1);return false;}
       p.x=0;
     }
-    if(p.x+p.w>W){
-      if(s.mode!=='rover'){p.x=W-p.w;say(s,'Bring your rover to cross into the next room.');return false;}
-      if(s.room===26||s.room===27&&s.flags.bellWall){enterRoom(s,s.room+1,8,GROUND_Y);return true;}
-      if(s.room===20||s.room===22||s.room===23&&s.flags.yardCoupler||s.room===24){
-        enterRoom(s,s.room===20?22:s.room+1,8,GROUND_Y);return true;
-      }
-      if(s.room===25&&s.flags.yardPower){enterRoom(s,3,77,GROUND_Y);return true;}
-      if(s.room===0){
-        if(s.flags.magnet&&s.flags.drained&&p.y+p.h<=60){enterRoom(s,3,8,GROUND_Y);return true;}
-        p.x=W-p.w;say(s,'The upper route needs magnetic wheels. Explore the lower works.');
-      }else if(s.room===1){
-        if(s.flags.drained){enterRoom(s,2,8,GROUND_Y);return true;}
-        p.x=W-p.w;
-      }else if(s.room===2){enterRoom(s,0,280,GROUND_Y);return true;}
-      else if(s.room===3){if(p.y+p.h<=108){enterRoom(s,4,8,GROUND_Y);return true;}p.x=W-p.w;}
-      else if(s.room===4){if(p.y+p.h<=100){enterRoom(s,5,8,GROUND_Y);return true;}p.x=W-p.w;}
-      else if(s.room===8){enterRoom(s,9,8,GROUND_Y);return true;}
-      else if(s.room===11){if(p.y+p.h<=116){enterRoom(s,12,8,GROUND_Y);return true;}p.x=W-p.w;say(s,'Climb the striped wall to the upper condenser exit.',3);}
-      else if(s.room===12){enterRoom(s,13,8,GROUND_Y);return true;}
-      else if(s.room===14){enterRoom(s,15,8,GROUND_Y);return true;}
-      else if(s.room===15){if(s.defeated.includes('lantern-turret')){enterRoom(s,16,8,GROUND_Y);return true;}p.x=W-p.w;}
-      else if(s.room===16){if(p.y+p.h<=112){enterRoom(s,17,8,GROUND_Y);return true;}p.x=W-p.w;say(s,'Use magnetic wheels on the striped trunk to reach Glassroot Span.',3);}
-      else if(s.room===17){enterRoom(s,18,8,GROUND_Y);return true;}
-      else if(s.room===18){if(CANOPY_RELAY_REQUIRED.slice(1).every(id=>s.defeated.includes(id))){enterRoom(s,19,8,GROUND_Y);return true;}p.x=W-p.w;}
-      else if(s.room===19){if(s.flags.canopyRelay){enterRoom(s,11,8,GROUND_Y);return true;}p.x=W-p.w;say(s,'The Mossworks shutter needs the Canopy relay [E].',3);}
-      else p.x=W-p.w;
+    if(s.mode==='rover'&&east!==undefined&&cx>W){
+      if(passageOpen(s,s.room,east)){crossStrip(s,east,1);return false;}
+      p.x=W-p.w;
     }
+    // The rover straddles both chunks at a continuous edge. Other exits use
+    // the near bumper so gates and ledges are usable from solid ground.
+    if(p.x<0&&(west===undefined||s.mode!=='rover'))return useEdgeExit(s,-1);
+    if(p.x+p.w>W&&(east===undefined||s.mode!=='rover'))return useEdgeExit(s,1);
     if(s.room===1&&!s.flags.drained&&p.x+p.w>=333&&dx>0)say(s,'Pump gate locked. Restore power through the cyan hatch.',2);
     return false;
   }
@@ -946,6 +1097,7 @@
     if(s.room===27)return s.flags.bellWall?'Follow the breach into Sounding Well':'Ring the bronze gong. A bellback runs past the sound';
     if(s.room===28)return s.flags.echoLens?'Return lift to Service Dock [E]':'Fit the Echo Lens at the well [E]';
     if(s.room===0&&near(s.p,SOUNDING.entry,25))return 'Listening Cut gate [E]. Main route continues right';
+    if(s.room===0&&s.flags.drained&&near(s.p,DRAIN_LIFT,22))return 'Drain lift [E]. Jump right across the shaft for Magnetic Rise';
     if(s.room===20)return s.flags.repeater?'Take the right track to Shunt Viaduct':'Park beside the Dispatch hatch and enter on foot [E]';
     if(s.room===22)return 'Patrol below, magnetic viaduct above. Arc Kiln right';
     if(s.room===23)return s.flags.yardCoupler?'Coupler blown. Take the right shutter':s.flags.repeater?'Drop repeater [Q] under the striped coupler, then drive clear':'Recover the repeater from Dispatch Booth to the west';
@@ -977,15 +1129,22 @@
   // Most linked rooms meet at the east and west edges. Special mounts use the
   // actual door, gap or high ledge instead. Gravity drops have no return door.
   const echoDoors={
-    '0:1':{x:252,y:179},'1:0':null,'0:2':null,'0:3':{x:365,y:51},
+    '0:1':{x:252,y:179},'0:2':DRAIN_LIFT,'0:3':{x:365,y:51},
     '1:6':HATCH,'6:1':DOOR,'6:7':INNER_DOOR,'7:6':DOOR,
     '2:8':DEPOT_GATE,'9:10':DEPOT_HATCH,'10:9':DOOR,'8:11':MOSS_GATE,
     '4:14':CANOPY_GATE,'19:11':{x:371,y:169},'11:19':CANOPY_MOSS_GATE,
     '2:20':YARD.entry,'20:21':YARD.hatch,'21:20':DOOR,
     '25:3':{x:369,y:169},'3:25':YARD.returnGate,
     '3:4':{x:366,y:97},'4:5':{x:366,y:89},'11:12':{x:366,y:105},'16:17':{x:366,y:101},
-    '0:26':SOUNDING.entry,'28:0':SOUNDING.lift,'0:28':null
+    '0:26':SOUNDING.entry,'28:0':SOUNDING.lift
   };
+  function exitPoint(from,to){
+    const route=passage(from,to);
+    if(!route)return null;
+    const door=echoDoors[from+':'+to];
+    if(door)return {x:door.x+(door.w||0)/2,y:door.y+(door.h||0)/2};
+    return {x:route.a===from?W-6:6,y:FLOOR-12};
+  }
   function echoTargets(s){
     if(!s.flags.echoLens)return [];
     const targets=[];
@@ -998,8 +1157,8 @@
       if(s.room!==a&&s.room!==b)continue;
       const to=s.room===a?b:a;
       if(s.visited.includes(to))continue;
-      const door=echoDoors[s.room+':'+to];
-      if(door!==null)mark(door||{x:s.room===a?370:13,y:170},'gate',to);
+      const door=exitPoint(s.room,to);
+      if(door)mark(door,'gate',to);
     }
     for(const item of SIGNALS)if(item.room===s.room&&!s.signals.includes(item.id))mark(item,'cache');
     if(s.room===0&&!s.flags.dockRecorder)mark(DOCK_RECORDER,'cache');
@@ -1037,6 +1196,6 @@
     s.deaths=Number.isInteger(data.deaths)&&data.deaths>=0?data.deaths:0;
     recover(s);s.events=[];return s;
   }
-  return{SOUNDING,echoTargets,YARD,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
+  return{ROUTE_STRIPS,passage,passageOpen,exitPoint,previewRoom,DRAIN_LIFT,SOUNDING,echoTargets,YARD,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
     DRAIN_CACHE,coilPulse,W,H,FLOOR,VERSION,ROVER_W,ROVER_H,GROUND_Y,ROVER_MUZZLE_X,ROVER_MUZZLE_HEIGHT,NAMES,ROOM_COUNT,ROOM_LINKS,isInterior,HATCH,CONSOLE,DOOR,INNER_DOOR,CHASSIS,DEPOT_GATE,DEPOT_HATCH,COIL_NODES,COIL_CONSOLE,MOSS_GATE,COOLING_CONSOLE,CONDENSER_GAP,CANOPY_GATE,CANOPY_MOSS_GATE,CANOPY_RELAY,CANOPY_GAP,CANOPY_RELAY_REQUIRED,canopyReady,SIGNALS,BEACONS,VAULT_WALLS,overlap,near,muzzle,chargeTime,cancelCharge,createGame,step,solids,interact,recover,damage,objective,enterRoom,maxHealth,serialize,restore};
 });
