@@ -1,3 +1,4 @@
+# Keep repository internals and deployment settings out of public assets.
 .git/
 .github/
 wrangler.jsonc
