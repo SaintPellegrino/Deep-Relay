@@ -1,4 +1,5 @@
 # Keep repository internals and deployment settings out of public assets.
+# Leave _headers available for Cloudflare to apply the response policies.
 .git/
 .github/
 wrangler.jsonc
