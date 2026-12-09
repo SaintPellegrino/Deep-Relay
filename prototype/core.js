@@ -201,6 +201,7 @@
     {id:'gantry-signal',room:4,x:48,y:154,w:10,h:10,text:'If you hear us, bring the beacon home.'}
   ];
   const VAULT_WALLS=[{x:144,y:68,w:16,h:68},{x:224,y:120,w:16,h:64}];
+  const PUMP_HOUSINGS=[{x:86,y:83,w:68,h:48},{x:194,y:108,w:68,h:48}];
   const CHECKPOINTS={0:{x:48,y:GROUND_Y},1:{x:110,y:GROUND_Y},4:{x:266,y:96-ROVER_H},9:{x:100,y:GROUND_Y},11:{x:44,y:GROUND_Y},14:{x:44,y:GROUND_Y},17:{x:44,y:GROUND_Y}};
   const BEACONS={0:{x:33,y:144,w:12,h:40},1:{x:106,y:146,w:10,h:38},4:{x:318,y:60,w:6,h:36},9:{x:100,y:146,w:10,h:38},11:{x:44,y:146,w:10,h:38},14:{x:44,y:146,w:10,h:38},17:{x:44,y:146,w:10,h:38}};
   for(const room of [20,24,26]){
@@ -261,13 +262,17 @@
   function roof(x,w,underside,kind='roof'){
     return {...structure(kind,x,-24,w,underside+24),ceiling:true};
   }
+  const DOCK_GANGWAY={...structure('deck',190,131,65,5),suspended:true};
+  const SPAN_ROOTS=[
+    structure('root',157,200,20,7),structure('root',177,209,38,9),structure('root',215,200,20,7)
+  ].map(root=>({...root,suspended:true}));
   const transferLine=[
     structure('belt',75,161,65,23), structure('belt',140,137,100,47),
     structure('belt',240,161,70,23)
   ];
   const builtTerrain={
     // The covered loading bay ends before the crate, the drop and the open crane.
-    0:[roof(0,74,106),roof(74,33,88),roof(107,35,65)],
+    0:[roof(0,74,106),roof(74,33,88),roof(107,35,65),DOCK_GANGWAY],
     // A 22-pixel rover on the catch deck (y82) needs headroom at both
     // lips until its rear wheels have cleared the deck and it can drop.
     1:[roof(0,106,102),roof(106,52,86),roof(158,40,50),
@@ -281,6 +286,7 @@
       structure('root',181,135,85,11),structure('root',286,155,44,6)],
     // Turret mounts meet the overhead boughs and leave their firing lanes open.
     15:[roof(34,57,49,'root'),roof(91,63,62,'root'),roof(154,62,78,'root')],
+    17:SPAN_ROOTS,
     18:[roof(50,68,57,'root'),roof(118,62,78,'root'),roof(180,78,49,'root'),
       roof(258,62,96,'root'),roof(320,39,66,'root'),structure('root',208,160,32,24)],
     20:[roof(0,41,97),roof(41,66,143),roof(107,36,99),roof(143,46,69)],
@@ -311,6 +317,7 @@
     if(isInterior(s.room)){
       const walls=[{x:0,y:24,w:384,h:16},{x:0,y:200,w:384,h:16},{x:0,y:24,w:16,h:192},{x:368,y:24,w:16,h:192}];
       if(s.room===21)return walls.concat(YARD.cabinets);
+      if(s.room===7)return walls.concat(PUMP_HOUSINGS);
       return s.room===6?walls.concat(VAULT_WALLS):walls;
     }
     const blocks=roomFloor(s.room);
@@ -407,7 +414,7 @@
     if(room===4)say(s,'Upper Gantry. The Canopy lift is on the beacon ledge.',7);
     if(room===5&&!s.flags.boss)say(s,'The Crown answers. Climb the striped steel. Watch the overhead relay.',7);
     if(room===6)say(s,s.flags.accessClear?'Service passage clear. Upper-right door leads to Pump Control.':'Face a target. Hold Fire to strafe. Clear the room to open the upper-right door.',8);
-    if(room===7)say(s,'The pump console is in the upper-right corner.',6);
+    if(room===7)say(s,'The aisle between the two pumps leads north. Their control desk is in the upper-right corner.',6);
     if(room===8)say(s,'The transfer belts run east to the depot. Jump from the feeder to the raised center belt.',7);
     if(room===9)say(s,s.flags.depotClear?'Depot secure. The Coil Chamber hatch is open to pilots.':'The ram locks its direction. Jump past it, then turn on the exposed rear.',7);
     if(room===10){
@@ -420,7 +427,7 @@
     if(room===14){activateBeacon(s,14);say(s,'Canopy beacon secured. Jump the low root [SPACE]. Lantern Shaft is right; Gantry is left.',8);}
     if(room===15)say(s,s.defeated.includes('lantern-turret')?'Lantern shutter open. Bramble Riser is right.':'Hold UP and fire to silence the ceiling clamp. Its downward flash warns a shot.',8);
     if(room===16)say(s,'Bramble Riser. Hold UP at the striped trunk; crest right onto Glassroot Span.',8);
-    if(room===17){activateBeacon(s,17);say(s,'Glassroot beacon secured. Jump the broken span [SPACE] in either direction.',7);}
+    if(room===17){activateBeacon(s,17);say(s,'A live root holds below the broken span. Jump from its shoulder to regain either bank.',7);}
     if(room===18)say(s,'Thornwatch: clear the ground patrol, aim UP beneath both clamps, then cross the root.',8);
     if(room===19)say(s,s.flags.canopyRelay?'The east lift descends to Condenser Bridge.':'Signal Orchard. The Lantern and Thornwatch interlocks control the relay.',8);
     if(room===20){activateBeacon(s,20);say(s,s.flags.repeater?'Dispatch closed your ticket. Shunt Viaduct is right.':'Dispatch left a repeater in the booth. Park by the hatch and enter on foot.',7);}
@@ -1318,7 +1325,7 @@
     if(s.room===14)return 'Jump the low root [SPACE]; Lantern Shaft right, Upper Gantry left';
     if(s.room===15)return s.defeated.includes('lantern-turret')?'Lantern shutter open. Bramble Riser right':'Aim UP beneath the ceiling clamp and fire; watch its downward tell';
     if(s.room===16)return 'Climb striped steel [UP] and crest right to Glassroot Span';
-    if(s.room===17)return 'Jump the broken Glassroot span [SPACE]; Thornwatch right, Riser left';
+    if(s.room===17)return 'Jump the break or drop to the root below. Thornwatch east, Bramble Riser west';
     if(s.room===18)return 'Clear the ground patrol and both ceiling clamps to open the orchard shutter';
     if(s.room===19)return s.flags.canopyRelay?'East lift descends to Condenser Bridge':'Use the Canopy relay after clearing its combat interlocks';
     if(s.room===2)return 'Switchyard below / Magnetic Rise above / Sluice Mouth east';
@@ -1401,5 +1408,6 @@
     recover(s);s.events=[];return s;
   }
   return{WORLD_ROOMS,ZONES,ROUTE_STRIPS,passage,passageOpen,entranceAt,exitPoint,previewRoom,DRAIN_LIFT,RISE_LIFT,SOUNDING,echoTargets,YARD,FREIGHT_DOCK,FREIGHT_SERVICE,freightHoist,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
+    DOCK_GANGWAY,SPAN_ROOTS,PUMP_HOUSINGS,
     DRAIN_CACHE,coilPulse,W,H,FLOOR,VERSION,ROVER_W,ROVER_H,GROUND_Y,ROVER_MUZZLE_X,ROVER_MUZZLE_HEIGHT,NAMES,ROOM_COUNT,ROOM_LINKS,isInterior,HATCH,CONSOLE,DOOR,INNER_DOOR,CHASSIS,DEPOT_GATE,DEPOT_HATCH,COIL_NODES,COIL_CONSOLE,MOSS_GATE,COOLING_CONSOLE,CONDENSER_GAP,CANOPY_GATE,CANOPY_MOSS_GATE,CANOPY_RELAY,CANOPY_GAP,CANOPY_RELAY_REQUIRED,canopyReady,SIGNALS,BEACONS,VAULT_WALLS,overlap,near,muzzle,chargeTime,cancelCharge,createGame,step,solids,interact,recover,damage,objective,enterRoom,maxHealth,serialize,restore};
 });

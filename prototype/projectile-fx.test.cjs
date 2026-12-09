@@ -78,3 +78,22 @@ test('muzzle flashes and armor strikes reflect weapon weight; jelly and machiner
   const electric = effect({type: 'impact', material: 'metal', arc: true}).particles;
   assert.ok(electric.some(p => p.kind === 'ion'));
 });
+
+test('barrel smoke vents to both sides and impact debris reflects off the struck surface', () => {
+  const fx = FX.create();
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, -1]]) {
+    fx.clear();
+    fx.emit({type: 'shot', x: 50, y: 50, dx, dy});
+    const vent = fx.snapshot.particles.filter(p => p.kind === 'gas');
+    const lateral = vent.map(p => dx * p.vy - dy * p.vx);
+    assert.ok(lateral.some(n => n > 0) && lateral.some(n => n < 0));
+    for (const [material, kind] of [['metal', 'shaving'], ['masonry', 'grit']]) {
+      fx.clear(); fx.emit({type: 'impact', x: 50, y: 50, dx, dy, material});
+      const pieces = fx.snapshot.particles.filter(p => p.kind === kind);
+      assert.ok(pieces.length > 0);
+      assert.ok(pieces.every(p => p.vx * dx + p.vy * dy < 0));
+    }
+  }
+  fx.clear(); fx.emit({type: 'shot', pilot: true});
+  assert.ok(!fx.snapshot.particles.some(p => p.kind === 'gas'));
+});

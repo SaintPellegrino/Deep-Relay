@@ -27,8 +27,8 @@
   const wakes={
     pistol:{spacing:8,life:.078,spread:.4,width:1,ink:'#c6cea8',fade:'#929f88'},
     pistolCharge:{spacing:5,life:.095,spread:.9,width:1,ink:'#c2f4d9',fade:'#549f9d'},
-    cannon:{spacing:4,life:.145,spread:1.2,width:2,ink:'#ffd58c',fade:'#b36b4d'},
-    charge:{spacing:3,life:.18,spread:1.9,width:2,ink:'#b5faf0',fade:'#527eb7'},
+    cannon:{spacing:4,life:.15,spread:1.5,width:3,ink:'#ffd58c',fade:'#996c60'},
+    charge:{spacing:3,life:.18,spread:2.1,width:3,ink:'#b5faf0',fade:'#527eb7'},
     dart:{spacing:4,life:.11,spread:.6,width:1,ink:'#eeadab',fade:'#995772'},
     conductive:{spacing:3,life:.13,spread:1.35,width:1,ink:'#d5efaa',fade:'#679d82'},
     arc:{spacing:3,life:.13,spread:1.7,width:1,ink:'#f0bcf5',fade:'#a276c0'}
@@ -72,8 +72,33 @@
       track.next-=distance;track.x=x;track.y=y;
     }
     function plume(x,y,count,kind,speed,dx=0,dy=0){
-      for(let i=0;i<count;i++){const angle=random()*Math.PI*2,v=speed*(.3+random()*.7),life=(kind==='dust'?.3:.14)+random()*.22;
-        particles.push({x,y,vx:Math.cos(angle)*v+dx*speed*.5,vy:Math.sin(angle)*v+dy*speed*.5,life,total:life,kind,size:kind==='smoke'?3:kind==='dust'?1+random():1,gravity:kind==='dust'?50:kind==='smoke'?-14:30});}
+      const directional=kind==='spark'&&(dx!==0||dy!==0),heading=Math.atan2(dy,dx);
+      for(let i=0;i<count;i++){
+        const angle=directional?heading+(random()-.5)*2.6:random()*Math.PI*2;
+        const v=speed*(.3+random()*.7),life=(kind==='dust'?.3:.14)+random()*.22;
+        particles.push({x,y,vx:Math.cos(angle)*v+dx*speed*.5,vy:Math.sin(angle)*v+dy*speed*.5,life,total:life,kind,size:kind==='smoke'?3:kind==='dust'?1+random():1,gravity:kind==='dust'?50:kind==='smoke'?-14:30});
+      }
+      trim(particles,LIMITS.particles);
+    }
+    function debris(x,y,dx,dy,metal,count,force){
+      const normal=Math.atan2(-dy,-dx);
+      for(let i=0;i<count;i++){
+        const direction=normal+(random()-.5)*2.3;
+        const speed=(26+random()*54)*force,life=.2+random()*.23;
+        particles.push({kind:metal?'shaving':'grit',x,y,
+          vx:Math.cos(direction)*speed,vy:Math.sin(direction)*speed,gravity:metal?125:165,
+          angle:random()*Math.PI,spin:(random()-.5)*19,size:1+random()*1.6,life,total:life});
+      }
+      trim(particles,LIMITS.particles);
+    }
+    function barrelSmoke(x,y,dx,dy,charged){
+      // Gas spreads from both sides of the bore; the leading flash stays clear.
+      for(const side of [-1,1]){
+        const speed=15+random()*8+(charged?9:0),life=.19+random()*.09;
+        particles.push({kind:'gas',x:x+dx*3-dy*side*2,y:y+dy*3+dx*side*2,
+          vx:dx*13-dy*side*speed,vy:dy*13+dx*side*speed,gravity:-25,
+          angle:Math.atan2(dy,dx),spin:side*3.2,size:1.6,life,total:life});
+      }
       trim(particles,LIMITS.particles);
     }
     function flash(name,x,y,w,h,duration,angle=0){flashes.push({name,x,y,w,h,life:duration,total:duration,angle});trim(flashes,LIMITS.flashes);}
@@ -90,9 +115,10 @@
       const x=Number.isFinite(e.x)?e.x:0,y=Number.isFinite(e.y)?e.y:0,dx=e.dx===undefined?1:e.dx,dy=e.dy||0,angle=Math.atan2(dy,dx);
       switch(e.type){
         case'shot':case'charge-shot':{
-          const charged=e.type==='charge-shot',size=e.pilot?.52:1,reach=(charged?7:4)*size;
+          const charged=e.type==='charge-shot',size=e.pilot?.52:1.16,reach=(charged?7:4)*size;
           flash(charged?'chargedMuzzle':'muzzle',x+dx*reach,y+dy*reach,(charged?26:17)*size,(charged?18:11)*size,charged?.13:.065,angle);
           plume(x,y,Math.ceil((charged?9:3)*size),charged?'blue':'spark',(charged?55:35)*size,dx,dy);
+          if(!e.pilot)barrelSmoke(x,y,dx,dy,charged);
           break;
         }
         case'enemy-shot':case'arc-fire':{
@@ -106,6 +132,7 @@
           const spark=e.arc?'ion':e.conductive?'static':'spark';
           flash(metal?'armor':'dust',x,y,(metal?15:18)*size,15*size,metal?.12:.17,metal?angle:0);
           plume(x,y,Math.ceil((e.charged?13:7)*size),metal?spark:'dust',(metal?65:35)*size,-dx,-dy);
+          if(!e.enemy&&!e.ram)debris(x,y,dx,dy,metal,e.pilot?2:e.charged?8:5,size);
           if(!metal){
             plume(x,y,e.pilot?1:2,'smoke',11);
             if(e.arc||e.conductive)plume(x,y,4,spark,42,-dx,-dy);
@@ -124,6 +151,7 @@
           flash(armor?'armor':'hit',x,y,diameter,diameter,.11,angle);
           if(armor)flash('hit',x,y,diameter*.58,diameter*.58,.07);
           plume(x,y,Math.ceil((heavy?10:5)*size),armor?'spark':'blue',(heavy?68:44)*size,-dx,-dy);
+          if(armor&&!e.splash)debris(x,y,dx,dy,true,e.pilot?2:5,size);
           break;
         }
         case'destroy':{
@@ -135,6 +163,7 @@
             const size=clamp(e.size||28,23,39);
             flash('burst',x,y,size,size,.23);
             plume(x,y,19,'spark',75);plume(x,y,8,'smoke',21);
+            debris(x,y,0,1,true,6,1.15);
             rings.push({x,y,radius:size*.6,life:.22,total:.22});trim(rings,LIMITS.rings);
           }
           break;
@@ -182,7 +211,11 @@
         ctx.fillStyle=remaining>.58?style.ink:style.fade;
         const x=Math.round(mote.x),y=Math.round(mote.y);
         ctx.fillRect(x,y,1,1);
-        if(remaining>.45&&style.width>1)ctx.fillRect(x-Math.round(mote.ux),y-Math.round(mote.uy),1,1);
+        if(style.width>1){
+          const length=style.width*remaining;
+          ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-mote.ux*length,y-mote.uy*length);
+          ctx.lineWidth=remaining>.68?1.7:1;ctx.strokeStyle=ctx.fillStyle;ctx.stroke();
+        }
         if(mote.kind==='charge'){
           // Two opposing glints wind around the charged tank round's axis.
           ctx.fillStyle='#7096d2';ctx.globalAlpha=remaining*.55;
@@ -198,7 +231,7 @@
       }
       ctx.restore();
     }
-    function drawShot(ctx,shot,state={}){
+    function drawShot(ctx,shot){
       const x=shot.x+shot.w/2,y=shot.y+shot.h/2,angle=Math.atan2(shot.vy,shot.vx),charged=!!shot.charged,enemy=!!shot.enemy;
       ctx.save();ctx.translate(Math.round(x*2)/2,Math.round(y*2)/2);ctx.rotate(angle);
       // The short trail follows velocity; its length never resembles another projectile.
@@ -220,13 +253,24 @@
         if(charged){ctx.fillStyle=color.white;ctx.fillRect(0,-1.5,2,3);}
         ctx.restore();return;
       }
-      const name=charged?'orb':'bolt';
-      if(!sprite(ctx,name,0,0,charged?15:enemy?10:12,charged?12:enemy?9:7)){
-        ctx.fillStyle=enemy?'#a63f72':charged?'#358aaf':'#c8793e';ctx.fillRect(charged?-6:-5,charged?-4:-2,charged?12:10,charged?8:4);
-        ctx.fillStyle=enemy?color.pink:charged?color.cyan:color.hot;ctx.fillRect(charged?-4:-4,-1,charged?8:8,2);
+      // A dark jacket stays legible in the lit pump hall. The nose, driving
+      // band and hot base are drawn along the firing vector, including uphill.
+      if(charged)ctx.scale(1.16,1.28);
+      ctx.fillStyle=charged?'#243a54':'#43313a';
+      ctx.beginPath();ctx.moveTo(-6,-3.5);ctx.lineTo(2.5,-3.5);ctx.lineTo(7,-1.5);
+      ctx.lineTo(8,0);ctx.lineTo(6,2);ctx.lineTo(2.5,3.5);ctx.lineTo(-6,3.5);ctx.closePath();ctx.fill();
+      ctx.fillStyle=charged?'#437e9b':'#aa674b';ctx.fillRect(-5,-2.5,8,5);
+      ctx.fillStyle=charged?'#b2e7dc':'#f5c882';ctx.fillRect(-4,-2.5,2,5);
+      ctx.fillStyle=charged?'#75c0ce':'#d69b6a';ctx.beginPath();
+      ctx.moveTo(2,-2.5);ctx.lineTo(7,0);ctx.lineTo(2,2);ctx.closePath();ctx.fill();
+      ctx.fillStyle=charged?'#dff7ef':'#ffedba';ctx.fillRect(-1,-2,4,1);ctx.fillRect(3,-1.5,2,1);
+      ctx.fillStyle=charged?'#8fe6ec':'#ffc56a';ctx.fillRect(-7,-2,2,4);
+      ctx.fillStyle=charged?'#eefdef':'#ffedb3';ctx.fillRect(-8,-1,2,2);
+      if(charged){
+        const radius=6+Math.sin(time*28)*.6;
+        ctx.strokeStyle=shot.shockwave?color.blue:color.cyan;ctx.globalAlpha=.84;ctx.lineWidth=1;
+        ctx.beginPath();ctx.ellipse(1,0,radius+1,radius*.82,0,-1.11,1.11);ctx.stroke();
       }
-      ctx.fillStyle=enemy?color.pink:color.white;ctx.fillRect(charged?-2:0,-.5,charged?4:3,1);
-      if(charged){ctx.strokeStyle=state.flags&&state.flags.pulseCoil?color.blue:color.cyan;ctx.globalAlpha=.65;ctx.lineWidth=1;ctx.beginPath();ctx.arc(0,0,6+(Math.floor(time*24)%2),-.9,.9);ctx.stroke();}
       ctx.restore();
     }
     function draw(ctx,state={},muzzle){
@@ -240,7 +284,24 @@
         }else if(p.kind==='water'){
           ctx.fillStyle=age<.45?'#94c9ca':'#629da7';
           ctx.fillRect(Math.round(p.x),Math.round(p.y),1,p.vy< -15?2:1);
-        }else if(p.kind==='smoke'){const size=p.size+age*2;if(!sprite(ctx,'smoke',p.x,p.y,size,size,0,.6))ctx.fillRect(Math.round(p.x),Math.round(p.y),size,size);}else if(p.kind==='spark'){ctx.fillRect(Math.round(p.x),Math.round(p.y),Math.abs(p.vx)>Math.abs(p.vy)?2:1,Math.abs(p.vy)>Math.abs(p.vx)?2:1);}else ctx.fillRect(Math.round(p.x),Math.round(p.y),p.size,p.size);
+        }else if(p.kind==='shaving'||p.kind==='grit'){
+          const metal=p.kind==='shaving',length=p.size+(metal?1:0);
+          ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle+(p.total-p.life)*p.spin);
+          ctx.fillStyle=metal?'#815945':'#696962';ctx.fillRect(-length/2,-1,length,metal?1.6:2.1);
+          ctx.fillStyle=metal?(age<.3?'#ffe3aa':'#b9a98a'):'#ada78c';
+          ctx.fillRect(-length/2,-1,metal?length:1,.8);ctx.restore();
+        }else if(p.kind==='gas'){
+          const radius=p.size+age*4.5;
+          ctx.strokeStyle=age<.35?'#dbccab':'#a4b1ac';ctx.globalAlpha=(1-age)*.48;
+          ctx.beginPath();ctx.ellipse(p.x,p.y,radius*.65,radius,p.angle+age*p.spin,-1.9,.95);ctx.lineWidth=1;ctx.stroke();
+        }else if(p.kind==='spark'){
+          ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=1;
+          ctx.beginPath();ctx.moveTo(p.x-p.vx*.045,p.y-p.vy*.045);ctx.lineTo(p.x,p.y);ctx.stroke();
+          if(age<.48){ctx.fillStyle=color.hot;ctx.fillRect(Math.round(p.x),Math.round(p.y),1,1);}
+        }else if(p.kind==='smoke'){
+          const size=p.size+age*2;
+          if(!sprite(ctx,'smoke',p.x,p.y,size,size,0,.6))ctx.fillRect(Math.round(p.x),Math.round(p.y),size,size);
+        }else ctx.fillRect(Math.round(p.x),Math.round(p.y),p.size,p.size);
       }
       for(const f of flashes){const life=f.life/f.total;ctx.globalAlpha=1;if(!sprite(ctx,f.name,f.x,f.y,f.w*(.85+life*.15),f.h*(.85+life*.15),f.angle,Math.min(1,life*2))){ctx.save();ctx.translate(f.x,f.y);ctx.rotate(f.angle);ctx.globalAlpha=Math.min(1,life*2);ctx.fillStyle=f.name==='dust'?color.dust:f.name==='chargedMuzzle'||f.name==='chargedImpact'?color.cyan:color.hot;
           if(f.name==='muzzle'||f.name==='chargedMuzzle'){ctx.beginPath();ctx.moveTo(-f.w*.35,0);ctx.lineTo(f.w*.45,0);ctx.lineTo(-f.w*.1,-f.h*.35);ctx.lineTo(0,0);ctx.lineTo(-f.w*.1,f.h*.35);ctx.closePath();ctx.fill();}else{ctx.fillRect(-f.w*.18,-1,f.w*.36,2);ctx.fillRect(-1,-f.h*.18,2,f.h*.36);}ctx.restore();}}
@@ -260,5 +321,5 @@
     }
     return{emit,update,clear,draw,drawShot,drawTrails,get diagnostics(){return{particles:particles.length,trails:trails.length,flashes:flashes.length,rings:rings.length,time,limits:LIMITS};},get snapshot(){return{particles:particles.map(p=>({...p})),trails:trails.map(p=>({...p})),flashes:flashes.map(f=>({...f})),rings:rings.map(r=>({...r}))};}};
   }
-  return{version:21,create,ready,assets,frames:FRAMES,diagnostics,LIMITS};
+  return{version:28,create,ready,assets,frames:FRAMES,diagnostics,LIMITS};
 });

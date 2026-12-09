@@ -7,13 +7,13 @@
   const MAX_VOICES=20,noiseCache=new WeakMap();
   const sourceScript=typeof document!=='undefined'&&document.currentScript?document.currentScript.src:'';
   const sampleBase=sourceScript?new URL('../audio/runtime/',sourceScript).href:'audio/runtime/';
-  const SAMPLE_FILES={cannon:'laserLarge_000.ogg',charged:'laserLarge_003.ogg',pilot:'laserRetro_000.ogg',metal:'impactMetal_000.ogg',destroy:'explosionCrunch_000.ogg',board:'doorOpen_000.ogg',relay:'computerNoise_000.ogg'};
-  const SAMPLE_CUES={cannon:{duration:.12,gain:.28},charged:{duration:.32,gain:.42},pilot:{duration:.105,gain:.115},metal:{duration:.105,gain:.24},destroy:{duration:.36,gain:.4},board:{duration:.22,gain:.2},relay:{duration:.18,gain:.18}};
+  const SAMPLE_FILES={cannon:'laserLarge_000.ogg',charged:'laserLarge_003.ogg',metal:'impactMetal_000.ogg',destroy:'explosionCrunch_000.ogg',board:'doorOpen_000.ogg',relay:'computerNoise_000.ogg'};
+  const SAMPLE_CUES={cannon:{duration:.105,gain:.15},charged:{duration:.22,gain:.22},metal:{duration:.105,gain:.24},destroy:{duration:.36,gain:.4},board:{duration:.22,gain:.2},relay:{duration:.18,gain:.18}};
   const assets=Object.fromEntries(Object.entries(SAMPLE_FILES).map(([key,file])=>[key,'audio/runtime/'+file]));
   function sampleFor(event){
     const e=typeof event==='string'?{type:event}:event||{};
-    if(e.type==='shot')return e.pilot?'pilot':'cannon';
-    if(e.type==='charge-shot')return e.pilot?'pilot':'charged';
+    if(e.type==='shot')return e.pilot?null:'cannon';
+    if(e.type==='charge-shot')return e.pilot?null:'charged';
     if((e.type==='impact'||e.type==='hit')&&(e.material==='metal'||e.armor))return'metal';
     if(e.type==='death'||(e.type==='destroy'&&e.material!=='organic'))return'destroy';
     return e.type==='board'||e.type==='relay'?e.type:null;
@@ -60,6 +60,7 @@
   function scheduleEffect(ctx,destination,event,time=ctx.currentTime,active,sampleBuffers){
     if(!event||typeof event!=='string'&&typeof event.type!=='string')return null;
     const type=typeof event==='string'?event:event.type,e=typeof event==='string'?{type:event}:event;
+    const firing=type==='shot'||type==='charge-shot',charged=type==='charge-shot';
     const start=Math.max(ctx.currentTime,time),sources=[],nodes=[],envelopes=[];
     let longest=.05,remaining=0,disposed=false;
     const pan=ctx.createStereoPanner?ctx.createStereoPanner():ctx.createGain();if(pan.pan)pan.pan.value=clamp(((Number.isFinite(e.x)?e.x:192)-192)/250,-.7,.7);pan.connect(destination);nodes.push(pan);
@@ -70,7 +71,11 @@
       if(kind==='noise')source.buffer=noise(ctx);else{source.type=kind;source.frequency.setValueAtTime(freq,at);source.frequency.exponentialRampToValueAtTime(Math.max(20,end),at+duration);}
       const filter=ctx.createBiquadFilter();filter.type=filterType;filter.frequency.value=cutoff;filter.Q.value=filterType==='bandpass'?.8:.65;source.connect(filter);filter.connect(g);nodes.push(filter);
       g.gain.setValueAtTime(.00001,at);g.gain.linearRampToValueAtTime(gain,at+(rising?duration-.03:.0015));g.gain.exponentialRampToValueAtTime(.00001,at+duration);g.connect(pan);
-      sources.push(source);remaining++;source.onended=()=>{if(--remaining===0)dispose();};source.start(at);source.stop(at+duration+.01);longest=Math.max(longest,delay+duration);
+      sources.push(source);remaining++;source.onended=()=>{if(--remaining===0)dispose();};
+      // Offset each firing transient into the cached noise so a volley has distinct attacks.
+      if(firing&&kind==='noise')source.start(at,(at*7.13%1)*.6);
+      else source.start(at);
+      source.stop(at+duration+.01);longest=Math.max(longest,delay+duration);
     }
     const sample=sampleFor(e),buffer=sampleBuffers&&sampleBuffers[sample];
     // Let a glancing hit ring, and give a penetrating hit a short, damped knock.
@@ -86,39 +91,35 @@
       layer('sine',heavy?380:810,heavy?210:580,.09,.09,heavy?.20:.115,'lowpass',1700);
       if(heavy)layer('triangle',82,32,.30,.19,.035,'lowpass',350);
     }
-    if(type==='charge-shot'&&e.pilot)layer('sine',870,460,.09,.09,.018,'lowpass',1800);
+    if(firing&&e.pilot){
+      // A dry broadband crack, a short chamber knock and the slide returning to battery.
+      // The charge opens the lower noise band and leaves a longer reflection in the room.
+      layer('noise',0,0,.043,charged?.72:.60,0,'lowpass',5600);
+      layer('noise',0,0,charged?.105:.072,charged?.85:.69,.001,'bandpass',charged?540:800);
+      layer('sine',charged?174:226,charged?174:226,charged?.076:.047,charged?.25:.17,.001,'lowpass',640);
+      layer('noise',0,0,.024,.26,charged?.044:.032,'bandpass',2250);
+      layer('noise',0,0,.014,.13,charged?.054:.041,'highpass',1900);
+      if(charged)layer('noise',0,0,.075,.23,.024,'lowpass',1700);
+    }else if(firing){
+      // Keep the tank's weight on small speakers as well as in the bass channel.
+      layer('noise',0,0,.047,charged?.76:.58,0,'bandpass',1500);
+      layer('sine',charged?105:120,charged?52:65,charged?.34:.24,charged?.53:.44,.001,'lowpass',360);
+      layer('triangle',charged?183:205,charged?144:170,charged?.20:.14,charged?.21:.17,.003,'lowpass',740);
+      layer('noise',0,0,charged?.23:.15,charged?.88:.68,.007,'lowpass',990);
+      layer('noise',0,0,.045,.24,charged?.082:.060,'bandpass',700);
+      if(charged&&e.coil)layer('sine',440,165,.11,.08,.026,'lowpass',1500);
+    }
     if(buffer){
       const cue=SAMPLE_CUES[sample],duration=Math.min(cue.duration,buffer.duration),source=ctx.createBufferSource(),gain=ctx.createGain();
-      const level = type === 'charge-shot' && e.pilot ? .145 : cue.gain;
+      const level=cue.gain;
       source.buffer=buffer;source.connect(gain);gain.connect(pan);nodes.push(source,gain);sources.push(source);envelopes.push(gain);
       gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(level,start+Math.min(.003,duration/4));gain.gain.setValueAtTime(level,start+Math.max(duration/2,duration-.025));gain.gain.linearRampToValueAtTime(0,start+duration);
       remaining++;source.onended=()=>{if(--remaining===0)dispose();};source.start(start,0,duration);
-      if(type==='shot'&&!e.pilot){
-        layer('sine',132,46,.11,.22,0,'lowpass',550);
-        layer('noise',0,0,.025,.09,.058,'bandpass',1100);
-      }
-      if(type==='charge-shot'&&!e.pilot){
-        layer('triangle',155,44,.19,.19,.008,'lowpass',740);
-        layer('noise',0,0,.067,.13,.09,'bandpass',890);
-      }
       voice.duration=Math.max(duration,longest);voice.sample=sample;if(active)active.add(voice);return voice;
     }
     switch(type){
       case'shot':
-      case'charge-shot':
-        if(e.pilot){
-          layer('triangle',1080,390,.056,.13,0,'lowpass',2400);
-          layer('noise',0,0,.014,.08,0,'bandpass',3000);
-          break;
-        }
-        if(type==='charge-shot'){
-          layer('noise',0,0,.038,.27,0,'bandpass',1900);layer('sine',124,39,.26,.54,0,'lowpass',540);
-          layer('triangle',186,65,.18,.22,.006,'lowpass',1100);layer('noise',0,0,.17,.2,.012,'lowpass',1400);
-          if(e.coil)layer('sine',440,165,.11,.08,.026,'lowpass',1500);
-          break;
-        }
-        layer('noise',0,0,.018,.18,0,'bandpass',2200);layer('sine',158,68,.105,.34,0,'lowpass',650);
-        layer('triangle',112,58,.085,.15,.004,'lowpass',850);layer('noise',0,0,.055,.09,.009,'lowpass',1500);layer('sine',330,285,.045,.055,.042,'lowpass',950);break;
+      case'charge-shot':break;
       case'charge':{
         const hum=createChargeHum(ctx,pan,start);for(let i=0;i<=12;i++)hum.set(i/12,start+i*.05);hum.stop(start+.67);
         sources.push(...hum.sources);nodes.push(...hum.nodes);envelopes.push(...hum.envelopes);remaining+=hum.sources.length;

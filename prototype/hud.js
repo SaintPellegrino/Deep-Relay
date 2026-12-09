@@ -72,7 +72,7 @@
   }
   function chartPoint(n){
     return [Math.round(18+348*(n.x-west)/Math.max(1,east-west)),
-      Math.round(63+78*(n.y-top)/Math.max(1,bottom-top))];
+      Math.round(63+77*(n.y-top)/Math.max(1,bottom-top))];
   }
   function arrow(h,x,y,dx,dy,color){
     h.line(x-3*dx-2*dy,y-3*dy+2*dx,x,y,color);
@@ -82,6 +82,79 @@
     h.r(x,y,1,4,color);h.r(x+1,y,3,1,color);
     if(foot){h.r(x+3,y+1,1,3,color);h.r(x-1,y+4,6,1,color);}
     else h.r(x+1,y+1,2,1,color);
+  }
+  // Silhouettes are cutaways of each district. The surveyed track is
+  // drawn separately, so decorative roof lines never read as a passage.
+  const skylines={
+    dock:[[0,6],[0,10],[5,10],[5,8],[9,8],[9,6],[12,6],[12,13],[16,13],[16,12],[13,12],[13,4],[20,4]],
+    crown:[[0,2],[2,4],[7,4],[7,8],[8,8],[8,6],[12,6],[13,9],[14,7],[16,7],[16,9],[17,9],[17,13],[18,13],[18,8],[20,6]],
+    pumps:[[0,6],[2,6],[2,3],[4,3],[4,5],[8,5],[8,9],[9,9],[9,7],[11,7],[11,9],[12,9],[12,5],[17,5],[17,9],[18,9],[18,6],[20,6]],
+    depot:[[0,5],[3,9],[3,5],[6,9],[6,5],[9,8],[11,8],[11,12],[12,12],[12,6],[14,6],[14,10],[15,10],[15,5],[18,5],[18,8],[20,8]],
+    moss:[[0,4],[2,4],[3,7],[5,7],[6,9],[8,8],[9,5],[12,5],[13,7],[16,7],[17,10],[19,9],[20,7]],
+    canopy:[[0,5],[1,8],[3,9],[4,13],[6,13],[7,10],[9,11],[10,8],[12,9],[14,13],[16,12],[17,8],[19,10],[20,7]],
+    yard:[[0,5],[2,5],[2,9],[3,9],[3,6],[8,6],[8,10],[10,13],[11,13],[9,10],[9,6],[13,6],[13,8],[16,8],[16,5],[20,5]],
+    foundry:[[0,4],[2,7],[3,7],[3,11],[4,11],[4,5],[6,5],[8,9],[8,5],[10,8],[10,5],[13,5],[13,10],[14,10],[14,6],[17,6],[17,9],[20,5]]
+  };
+  const districtRows=Object.keys(skylines).map(zone=>{
+    const rooms=exterior.filter(n=>n.zone===zone).sort((a,b)=>a.x-b.x);
+    const [left,y]=chartPoint(rooms[0]),[right]=chartPoint(rooms[rooms.length-1]);
+    return {zone,y,left:left-12,width:right-left+24};
+  });
+  function drawDistricts(c,h,C){
+    for(const {zone,y,left,width} of districtRows){
+      const color=C.ZONES[zone].color;
+      c.beginPath();c.moveTo(left,y+3);
+      for(const [step,height] of skylines[zone])c.lineTo(Math.round(left+step*width/20),y-height+1);
+      c.lineTo(left+width,y+3);c.closePath();c.fillStyle=color+'22';c.fill();
+      c.beginPath();
+      for(const [index,[step,height]] of skylines[zone].entries()){
+        const x=Math.round(left+step*width/20)+.5,top=y-height+1.5;
+        if(index)c.lineTo(x,top);else c.moveTo(x,top);
+      }
+      c.strokeStyle=color+'55';c.lineWidth=.7;c.stroke();
+      for(let x=left+4;x<left+width-2;x+=9)h.r(x,y-3,2,1,color+'35');
+    }
+  }
+  function districtStamp(c,h,id,color){
+    c.save();c.translate(8,28);
+    const plate='#102029',shade=color+'63';
+    h.r(0,0,31,18,plate);h.r(0,17,31,1,shade);
+    if(id==='dock'){
+      h.r(3,15,24,1,shade);h.r(5,3,2,12,color);h.r(5,2,21,2,color);
+      h.line(7,10,15,4,shade);h.line(7,4,7,10,shade);
+      h.r(22,4,1,7,color);h.r(21,10,2,2,color);h.r(17,13,10,3,shade);
+    }else if(id==='pumps'){
+      // Four impeller vanes and the pipe that carries water away.
+      h.r(5,4,12,10,shade);h.r(7,2,8,14,shade);
+      h.r(10,4,2,5,color);h.r(11,8,5,2,color);h.r(10,9,2,5,color);h.r(6,8,5,2,color);
+      h.r(10,8,3,3,'#e6ede2');h.r(18,5,2,9,color);h.r(20,5,7,2,color);h.r(18,12,8,2,shade);
+    }else if(id==='crown'){
+      h.line(9,4,19,9,color);h.line(9,5,11,9,color);h.line(11,9,16,11,shade);
+      h.line(14,10,11,15,color);h.r(7,15,13,1,shade);
+      h.line(15,7,18,3,color);h.r(18,2,2,2,color);
+      h.line(21,2,24,5,shade);h.r(24,5,1,3,shade);
+    }else if(id==='depot'){
+      h.r(4,3,23,2,color);h.r(5,5,3,10,shade);h.r(23,5,3,10,shade);
+      h.r(13,5,5,3,shade);h.r(10,8,11,3,color);h.r(7,14,18,2,color);
+      h.r(13,12,6,2,shade);
+    }else if(id==='moss'){
+      h.r(2,6,26,2,color);h.line(5,8,13,14,shade);h.line(13,14,21,8,shade);
+      h.r(4,8,2,8,shade);h.r(24,8,2,8,shade);
+      for(const [x,y] of [[4,3],[7,2],[17,4],[26,3]]){h.r(x,y,2,3,color);h.r(x-1,y+1,1,1,shade);}
+    }else if(id==='canopy'){
+      for(const [x,y] of [[8,4],[15,2],[22,5]]){
+        h.r(x,y+4,2,10-y,shade);h.r(x-3,y+1,8,3,shade);h.r(x-1,y,4,2,color);
+      }
+      h.r(4,14,23,2,color);h.r(6,11,1,4,shade);h.r(24,9,1,6,shade);
+    }else if(id==='yard'){
+      h.r(3,3,25,2,color);h.r(6,5,2,10,shade);h.r(23,5,2,10,shade);
+      h.line(8,12,15,5,shade);h.line(15,5,22,12,shade);
+      h.r(3,14,25,1,color);for(let x=5;x<28;x+=5)h.r(x,15,2,1,shade);
+    }else{
+      h.r(8,2,15,1,shade);h.r(15,3,1,3,shade);h.r(12,5,7,2,color);
+      h.r(11,7,9,4,shade);h.r(10,11,11,2,color);h.r(8,13,15,1,color);h.r(15,14,2,2,color);
+    }
+    c.restore();
   }
   function hatchPlan(h,s,C,outside){
     if(!doors[outside].length)return;
@@ -105,33 +178,51 @@
       h.center(i===0?'HATCH':n.label,x,65,current?'#ffe7bc':seen?'#d9e7e5':'#a8bac2',6,width-3);
     });
   }
-  function survey(h,s,C){
+  function survey(c,h,s,C){
     const visited=new Set(s.visited),echoes=new Set(C.echoTargets(s).filter(t=>t.kind==='gate').map(t=>t.to));
     const outside=nodes[s.room].interiorOf??s.room;
+    drawDistricts(c,h,C);
     for(const {a,b} of C.ROOM_LINKS){
       if(nodes[a].interiorOf!=null||nodes[b].interiorOf!=null)continue;
       const [x,y]=chartPoint(nodes[a]),[nx,ny]=chartPoint(nodes[b]);
-      const active=(s.room===a||s.room===b)&&C.passage(s.room,s.room===a?b:a);
-      const color=active?(C.passageOpen(s,s.room,active.to)?'#eac391':'#c2827f'):visited.has(a)||visited.has(b)?'#77939f':'#455d6b';
+      const adjacent=(s.room===a||s.room===b)&&C.passage(s.room,s.room===a?b:a);
+      const sealed=adjacent&&!C.passageOpen(s,s.room,adjacent.to);
+      const color=sealed?'#dc9184':adjacent?'#f1c88a':visited.has(a)||visited.has(b)?'#81a6ae':'#586d79';
       const route=C.passage(a,b);
-      if(x===nx&&route.style==='lift'&&route.kind!=='drop'){
-        h.line(x-1,y,nx-1,ny,color);h.line(x+1,y,nx+1,ny,color);
+      const midX=Math.round((x+nx)/2),midY=Math.round((y+ny)/2);
+      if(route.style==='lift'&&route.kind!=='drop'){
+        h.line(x-2,y,nx-2,ny,color);h.line(x+2,y,nx+2,ny,color);
+        for(let stop=Math.min(y,ny)+5;stop<Math.max(y,ny);stop+=6)h.line(x-2,stop,x+2,stop,color);
+      }else if(route.kind==='spillway'){
+        for(let stop=y;stop<ny;stop+=4)h.line(x,stop,x,stop+2,color);
+        h.line(midX-2,midY-2,midX,midY,color);h.line(midX,midY,midX+2,midY-2,color);
+      }else if(route.style==='ledge'){
+        h.line(x,y,midX-3,y,color);h.line(midX-3,y,midX-1,y-2,color);
+        h.line(midX-1,y-2,midX+2,y-2,color);h.line(midX+2,y-2,midX+4,ny,color);h.line(midX+4,ny,nx,ny,color);
       }else h.line(x,y,nx,ny,color);
-      if(!C.passage(b,a))arrow(h,(x+nx)/2,(y+ny)/2,Math.sign(nx-x),Math.sign(ny-y),color);
+      if(!C.passage(b,a))arrow(h,midX,midY+2,Math.sign(nx-x),Math.sign(ny-y),color);
+      if(sealed){
+        h.r(midX-3,midY-3,7,7,'#17232a');
+        h.line(midX-2,midY-2,midX+2,midY+2,color);h.line(midX+2,midY-2,midX-2,midY+2,color);
+      }
     }
     for(const n of exterior){
       const [x,y]=chartPoint(n),current=n.id===outside,seen=visited.has(n.id);
-      const zone=C.ZONES[n.zone],rim=current?'#ffdaa0':seen?zone.color:echoes.has(n.id)?'#ade8d3':'#48606b';
-      h.r(x-12,y-5,25,12,rim);
-      h.r(x-11,y-4,23,10,current?'#503c29':seen?'#213541':'#13232d');
-      h.r(x-10,y-4,21,1,zone.color);
-      h.center(n.label,x,y-2,current?'#fff0cb':seen?'#e2efec':'#b3c3cb',6,22);
+      const zone=C.ZONES[n.zone],echo=echoes.has(n.id);
+      const rim=current?'#ffdaa0':seen?zone.color:echo?'#ade8d3':'#8a9ca3';
+      h.r(x-3,y-2,7,5,'#0c1921');
+      h.r(x-2,y-2,5,5,rim);
+      if(!seen&&!current)h.r(x-1,y-1,3,3,'#152731');
+      if(echo&&!current){h.r(x-5,y-2,1,5,rim);h.r(x+5,y-2,1,5,rim);}
+      h.r(x-13,y+4,27,8,current?'#473526':seen?'#172a32':'#0e1c25');
+      h.center(n.label,x,y+4,current?'#ffedbc':seen?'#dceae6':'#acbbc2',6.1,26);
       if(current){
-        const at=n.id===s.room?x-10+Math.round(20*roomFraction(s,C)):x;
-        h.r(at-1,y+5,3,2,'#fff3c0');
+        h.r(x-4,y-3,9,1,rim);h.r(x-4,y+3,9,1,rim);
+        const at=n.id===s.room?x-11+Math.round(22*roomFraction(s,C)):x;
+        h.r(x-12,y+11,25,1,'#8b7751');h.r(at-1,y+11,3,2,'#fff3c0');
       }
-      if(doors[n.id].length)stationMark(h,x+7,y-9,true,'#a1c2c4');
-      if(seen&&C.BEACONS[n.id])stationMark(h,x-11,y-9,false,n.id===s.checkpoint?'#ffe0a4':'#9cb5b9');
+      if(doors[n.id].length)stationMark(h,x+5,y-7,true,'#c2dcd7');
+      if(seen&&C.BEACONS[n.id])stationMark(h,x-8,y-7,false,n.id===s.checkpoint?'#ffe0a4':'#9cb5b9');
     }
     // The facility has no rooms beneath the western Sound Works. Use the
     // open part of the chart for a key, clear of the shafts to the east.
@@ -219,23 +310,25 @@
     c.save();const h=helpers(c),m=model(s,C);
     h.r(0,25,384,176,'#08121cf9');h.r(0,25,384,24,'#10212c');
     const zone=C.ZONES[nodes[s.room].zone];
-    h.r(0,48,384,1,'#375260');h.r(9,30,2,14,zone.color);
-    h.t('COLONY SURVEY / '+zone.name.toUpperCase(),15,28,zone.color,5.8);
-    h.t(C.NAMES[s.room],15,36,'#ffdfab',8);
+    h.r(0,48,384,1,'#375260');districtStamp(c,h,nodes[s.room].zone,zone.color);
+    h.t('COLONY SURVEY / '+zone.name.toUpperCase(),45,28,zone.color,5.8,104);
+    h.t(C.NAMES[s.room],45,36,'#ffdfab',8,105);
     h.t('ACTIVE BEACON',156,28,'#91afba',5.5);
     h.t(C.NAMES[s.checkpoint],156,37,'#d1e2df',6,100);
     h.t(m.visited.size+' / '+m.count+' ROOMS',263,30,'#c1d7db',6.5);
     const progressWidth=106;
     h.r(263,41,progressWidth,2,'#354950');h.r(263,41,Math.round(progressWidth*m.visited.size/m.count),2,'#90c9bd');
-    survey(h,s,C);
+    survey(c,h,s,C);
     h.r(0,154,384,1,'#324954');
-    h.r(9,159,5,4,'#ffd18d');h.t('YOU',18,158,'#efd3a2',5.7);
-    h.r(40,159,5,4,'#82b4c3');h.t('SURVEYED',49,158,'#bbd8dd',5.7);
-    arrow(h,99,161,1,0,'#a0b3b9');h.t('ONE WAY',104,158,'#a0b3b9',5.7);
-    stationMark(h,148,159,true,'#a1c2c4');h.t('PILOT HATCH',157,158,'#b3ccbd',5.7);
-    stationMark(h,215,159,false,'#ffe0a4');h.t('BEACON',224,158,'#b3ccbd',5.7);
-    h.line(266,158,266,163,'#9bbbc2');h.line(268,158,268,163,'#9bbbc2');h.t('LIFT',274,158,'#b3ccbd',5.7);
-    if(s.flags.echoLens){h.r(312,159,5,4,'#a4e4cc');h.t('ECHO',321,158,'#a4e4cc',5.7);}
+    h.r(8,159,5,4,'#ffd18d');h.t('YOU',16,158,'#efd3a2',5.7);
+    h.r(39,159,5,5,'#82b4c3');h.t('SEEN',47,158,'#bbd8dd',5.7);
+    h.r(73,159,5,5,'#8a9ca3');h.r(74,160,3,3,'#152731');h.t('UNSEEN',81,158,'#acc0c5',5.7);
+    h.line(117,159,121,163,'#dc9184');h.line(121,159,117,163,'#dc9184');h.t('SEALED',125,158,'#dfafa5',5.7);
+    arrow(h,162,161,1,0,'#a0b3b9');h.t('ONE WAY',167,158,'#b4c5c8',5.7);
+    stationMark(h,207,159,true,'#a1c2c4');h.t('HATCH',215,158,'#b3ccbd',5.7);
+    stationMark(h,245,159,false,'#ffe0a4');h.t('BEACON',253,158,'#b3ccbd',5.7);
+    h.line(291,158,291,164,'#9bbbc2');h.line(295,158,295,164,'#9bbbc2');h.line(291,161,295,161,'#9bbbc2');h.t('LIFT',300,158,'#b3ccbd',5.7);
+    if(s.flags.echoLens){h.r(334,159,1,5,'#a4e4cc');h.r(341,159,1,5,'#a4e4cc');h.t('ECHO',346,158,'#a4e4cc',5.7);}
     h.r(0,168,384,33,'#11212c');h.r(0,168,384,1,'#405764');
     h.t('EXITS FROM '+C.NAMES[s.room],9,172,'#b0c9c9',6);
     h.t(touch?'TAP MAP TO CLOSE':controller?'VIEW TO CLOSE':'M TO CLOSE',touch?310:controller?322:332,172,'#ffc879',6);

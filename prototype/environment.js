@@ -3,7 +3,7 @@
   'use strict';
   const W=384,HUD=24,VIEW_BOTTOM=201;
   const BACKDROP_ZOOM=1.125, BACKING_SCALE=2;
-  const assets={dock:'art/runtime/service-dock21.png',sump:'art/runtime/sump21.png',induction:'art/runtime/induction21.png',background:'art/runtime/world05-backdrop.png',mossworks:'art/runtime/mossworks08-backdrop.png',canopy:'art/runtime/canopy12-backdrop.png'};
+  const assets={dock:'art/runtime/service-dock21.png',sump:'art/runtime/pump-house28.png',induction:'art/runtime/induction21.png',background:'art/runtime/world05-backdrop.png',mossworks:'art/runtime/mossworks08-backdrop.png',canopy:'art/runtime/canopy12-backdrop.png'};
   // Each room borrows a different architectural view from the same source world.
   // Crops maintain source aspect; no room repeats the complete backdrop by default.
   const roomFrames={
@@ -30,6 +30,17 @@
     29:{source:'crossing',west:2,east:8},30:{source:'crossing',west:26,east:0},31:{source:'crossing',west:9,east:11}
   };
   const images={},status={loaded:[],failed:[]},surfaceCache=new Map();
+  // Distant illustrations have their own sampling and line work. Actors and
+  // collision faces retain the game's integer-pixel palette on the main canvas.
+  const illustrationContexts=new WeakSet();
+  function illustration(width,height){
+    const canvas=document.createElement('canvas');
+    canvas.width=width*BACKING_SCALE;canvas.height=height*BACKING_SCALE;
+    const c=canvas.getContext('2d');
+    c.scale(BACKING_SCALE,BACKING_SCALE);c.imageSmoothingEnabled=true;
+    illustrationContexts.add(c);
+    return c;
+  }
   // Crop the original painting before sampling it at the canvas's backing resolution.
   // The dock crane and induction coils keep the same focal point as the camera rises.
   function backdropCrop(image,x,y,width,height){
@@ -41,8 +52,9 @@
   function districtCrop(room,image,cameraY){
     // The intake turbine belongs to Flooded Approach. Downstream, follow the
     // channel along the arches on the left bank of the same painting.
-    const channel=room===2,w=image.naturalWidth*(channel ? .61 : 1);
-    return backdropCrop(image,0,(channel ? 82 : 16)+cameraY*.18,w,w*178/W);
+    const channel=room===2,w=image.naturalWidth*(channel ? .58 : 1);
+    const top=channel?image.naturalHeight*.24:16*image.naturalHeight/432;
+    return backdropCrop(image,0,top+cameraY*.18*image.naturalWidth/768,w,w*178/W);
   }
   function zoomDistrict(c,top){
     c.translate(W/2,top+89);c.scale(BACKDROP_ZOOM,BACKDROP_ZOOM);c.translate(-W/2,-top-89);
@@ -76,6 +88,10 @@
     copper:'#986e53',bronze:'#6e5548',light:'#c79a68',blue:'#87babb'
   };
   function stroke(c,x0,y0,x1,y1,color){
+    if(illustrationContexts.has(c)){
+      c.lineWidth=.78;c.strokeStyle=color;c.beginPath();
+      c.moveTo(x0+.25,y0+.25);c.lineTo(x1+.25,y1+.25);c.stroke();return;
+    }
     x0=Math.round(x0);y0=Math.round(y0);x1=Math.round(x1);y1=Math.round(y1);
     const dx=Math.abs(x1-x0),dy=-Math.abs(y1-y0),sx=x0<x1?1:-1,sy=y0<y1?1:-1;
     let error=dx+dy;c.fillStyle=color;
@@ -88,6 +104,11 @@
     }
   }
   function polygon(c,points,color){
+    if(illustrationContexts.has(c)){
+      c.fillStyle=color;c.beginPath();c.moveTo(...points[0]);
+      for(let i=1;i<points.length;i++)c.lineTo(...points[i]);
+      c.closePath();c.fill();return;
+    }
     const ys=points.map(p=>p[1]),low=Math.floor(Math.min(...ys)),high=Math.ceil(Math.max(...ys));
     c.fillStyle=color;
     for(let y=low;y<high;y++){
@@ -104,21 +125,50 @@
     }
   }
   function oval(c,x,y,rx,ry,color){
+    if(illustrationContexts.has(c)){
+      c.fillStyle=color;c.beginPath();c.ellipse(x,y,rx+.25,ry+.25,0,0,Math.PI*2);
+      c.fill();return;
+    }
     for(let v=-ry;v<=ry;v++){
       const half=Math.round(rx*Math.sqrt(Math.max(0,1-v*v/(ry*ry))));
       rect(c,x-half,y+v,half*2+1,1,color);
     }
   }
   function cable(c,x1,y1,x2,y2,sag,color){
+    if(illustrationContexts.has(c)){
+      c.strokeStyle=color;c.lineWidth=.8;c.beginPath();c.moveTo(x1,y1);
+      c.quadraticCurveTo((x1+x2)/2,(y1+y2)/2+sag*2,x2,y2);c.stroke();return;
+    }
     const span=x2-x1;
     for(let i=0;i<=Math.abs(span);i++){
       const f=i/Math.abs(span);
       rect(c,x1+span*f,y1+(y2-y1)*f+4*sag*f*(1-f),1,1,color);
     }
   }
-  // Correlated pigment makes broad patches of wear. The last small-scale sample
-  // gives the scanner print grain without stamping a tile across neighboring blocks.
+  // A shared translucent grain layer avoids reading every full-resolution
+  // painting back from the GPU when the scrolling camera first reveals it.
+  let illustrationGrain;
+  function grainIllustration(c,w,h,seed,strength){
+    if(!illustrationGrain){
+      illustrationGrain=document.createElement('canvas');illustrationGrain.width=256;illustrationGrain.height=128;
+      const d=illustrationGrain.getContext('2d'),pixels=d.createImageData(256,128);
+      for(let y=0;y<128;y++)for(let x=0;x<256;x++){
+        const at=4*(y*256+x),sample=noise(at+43)-.5+.28*Math.sin(x*Math.PI/16+Math.cos(y*Math.PI/16));
+        const tone=sample>0?255:0;
+        pixels.data[at]=tone;pixels.data[at+1]=tone;pixels.data[at+2]=tone;
+        pixels.data[at+3]=Math.round(Math.abs(sample)*110);
+      }
+      d.putImageData(pixels,0,0);
+    }
+    c.save();c.setTransform(1,0,0,1,0,0);c.globalCompositeOperation='source-atop';
+    c.globalAlpha=strength/64;
+    const x=seed%256,y=seed%128;
+    c.translate(-x,-y);c.fillStyle=c.createPattern(illustrationGrain,'repeat');
+    c.fillRect(x,y,w*BACKING_SCALE,h*BACKING_SCALE);c.restore();
+  }
+  // Terrain uses correlated pigment tied to its own seed and physical width.
   function patina(c,w,h,seed,strength){
+    if(illustrationContexts.has(c)){grainIllustration(c,w,h,seed,strength);return;}
     const pixels=c.getImageData(0,0,w,h),rgba=pixels.data;
     function field(step){
       const cols=Math.ceil(w/step)+1,rows=Math.ceil(h/step)+1;
@@ -326,22 +376,39 @@
     }
     for(const x of [235,239,369,375]){rect(c,x,48,3,96,'#4c4645');rect(c,x,49,1,91,p.copper);}
   }
+  const weightBanks=[[69,97,31,5],[110,49,18,4],[303,51,38,6],[347,91,22,5]];
   function counterweights(c){
-    const p=yardPigment;
-    for(const [cx,top,width,blocks] of [[69,97,31,5],[110,49,18,4],[303,51,38,6],[347,91,22,5]]){
+    // Static uprights flank four sliding stacks. Load and counterload move in pairs.
+    for(const [cx,top,width,blocks] of weightBanks){
       for(const side of [-1,1]){
-        const x=cx+side*Math.floor(width*.25);
-        rect(c,x,0,2,top,p.deep);for(let y=1;y<top;y+=5)rect(c,x,y,1,2,p.edge);
-      }
-      polygon(c,[[cx-width/2,top+4],[cx-width/2+6,top],[cx+width/2-4,top],[cx+width/2,top+4]],p.steel);
-      for(let k=0;k<blocks;k++){
-        const x=Math.round(cx-width/2),y=top+4+k*5;
-        rect(c,x,y,width,5,p.under);rect(c,x,y,width-2,1,p.edge);rect(c,x+3,y+1,width-7,1,p.steel);
-        rect(c,x+width-6,y+1,4,2,p.bronze);
+        const x=cx+side*(width/2+2),end=top+blocks*5+23;
+        rect(c,x,0,2,end,'#30454d');stroke(c,x+.5,1,x+.5,end,'#627171');
       }
     }
     for(const [x,r] of [[72,12],[112,6],[307,14]]){
-      oval(c,x,4,r,r,p.deep);oval(c,x,4,r-4,r-4,p.steel);oval(c,x,4,3,3,p.deep);
+      oval(c,x,4,r,r,yardPigment.deep);oval(c,x,4,r-4,r-4,yardPigment.steel);oval(c,x,4,3,3,yardPigment.deep);
+    }
+  }
+  function travellingWeights(c,s,origin){
+    const p=yardPigment;
+    const travel=s.flags?.yardCoupler||s.flags?.yardPower?12*Math.sin(atmosphereTime(s)*.34):0;
+    for(const [index,[cx,rest,width,blocks]] of weightBanks.entries()){
+      const top=rest+(index%2?-travel:travel);
+      for(const side of [-1,1]){
+        const x=cx+side*Math.floor(width*.25);
+        c.fillStyle=p.deep;c.fillRect(x,origin,1.5,top);
+        c.fillStyle='#71817e';c.fillRect(x,origin,.5,top);
+      }
+      const x=cx-width/2,head=origin+top;
+      c.fillStyle=p.steel;c.beginPath();c.moveTo(x,head+4);c.lineTo(x+6,head);
+      c.lineTo(x+width-4,head);c.lineTo(x+width,head+4);c.closePath();c.fill();
+      for(let k=0;k<blocks;k++){
+        const y=head+4+k*5;
+        c.fillStyle=p.under;c.fillRect(x,y,width,5);
+        c.fillStyle=p.edge;c.fillRect(x,y,width-.75,.75);
+        c.fillStyle=p.steel;c.fillRect(x+3,y+1,width-7,1);
+        c.fillStyle=p.bronze;c.fillRect(x+width-5,y+1,3,2);
+      }
     }
   }
   function exchange(c){
@@ -365,18 +432,17 @@
     const loaded=sourceReady();
     let cached=yardPlates.get(panel);
     if(!cached||cached.loaded!==loaded){
-      const plate=document.createElement('canvas');plate.width=W;plate.height=186;
-      const d=plate.getContext('2d');sky(d,panel);
-      const structure=document.createElement('canvas');structure.width=W;structure.height=186;
-      const detail=structure.getContext('2d');scenes[panel](detail);
+      const d=illustration(W,186),detail=illustration(W,186);
+      sky(d,panel);scenes[panel](detail);
       patina(detail,W,186,449+panel*713,12);
-      d.drawImage(structure,0,0);
+      d.drawImage(detail.canvas,0,0,W,186);
       const shade=d.createLinearGradient(0,125,0,185);
       shade.addColorStop(0,'#14253200');shade.addColorStop(1,'#11212ecc');
       d.fillStyle=shade;d.fillRect(0,125,W,61);
-      cached={loaded,plate};yardPlates.set(panel,cached);
+      cached={loaded,plate:d.canvas};yardPlates.set(panel,cached);
     }
-    const top=screenTop-3;c.drawImage(cached.plate,0,top);
+    const top=screenTop-3;c.drawImage(cached.plate,0,top,W,186);
+    if(panel===4)travellingWeights(c,s,top);
     pilotLamps[panel].forEach(([x,y],i)=>{
       const active=!!s.flags?.yardPower;
       const answering=active&&(Math.floor(atmosphereTime(s)*2)+i)%7===0;
@@ -509,14 +575,14 @@
     }
     polygon(c,[[143,0],[168,0],[191,87],[124,87]],'#8dcac01a');
     polygon(c,[[151,0],[159,0],[171,87],[140,87]],'#c6d2b91f');
-    const reflection=document.createElement('canvas');reflection.width=W;reflection.height=horizon;
-    reflection.getContext('2d').drawImage(c.canvas,0,0,W,horizon,0,0,W,horizon);
+    const reflection=illustration(W,horizon).canvas;
+    reflection.getContext('2d').drawImage(c.canvas,0,0,reflection.width,reflection.height,0,0,W,horizon);
     rect(c,0,horizon,W,186-horizon,'#233a4b');
     const rand=sampler(2818);
     c.save();c.globalAlpha=.49;
     for(let row=0;row<72;row++){
       const sy=horizon-1-Math.floor(row*1.08),sway=Math.round(Math.sin(row*.63)*row*.065);
-      if(sy>=0)c.drawImage(reflection,0,sy,W,1,sway,horizon+row,W,1);
+      if(sy>=0)c.drawImage(reflection,0,sy*BACKING_SCALE,reflection.width,BACKING_SCALE,sway,horizon+row,W,1);
     }
     c.restore();
     for(let i=0;i<135;i++){
@@ -542,8 +608,7 @@
     const key=26+panel;
     let cached=yardPlates.get(key);
     if(!cached||cached.loaded!==loaded){
-      const plate=document.createElement('canvas');plate.width=W;plate.height=186;
-      const d=plate.getContext('2d'),mist=d.createLinearGradient(0,0,0,148);
+      const d=illustration(W,186),mist=d.createLinearGradient(0,0,0,148);
       mist.addColorStop(0,view.tint);mist.addColorStop(.58,view.light);mist.addColorStop(1,'#253841');
       d.fillStyle=mist;d.fillRect(0,0,W,186);patina(d,W,186,9261+panel,6);
       if(loaded){
@@ -553,16 +618,15 @@
       }
       if(panel===2)view.paint(d);
       else{
-        const metal=document.createElement('canvas');metal.width=W;metal.height=186;
-        const m=metal.getContext('2d');view.paint(m);
-        patina(m,W,186,344+panel*499,15);d.drawImage(metal,0,0);
+        const m=illustration(W,186);view.paint(m);
+        patina(m,W,186,344+panel*499,15);d.drawImage(m.canvas,0,0,W,186);
       }
       const depth=d.createLinearGradient(0,79,0,149);
       depth.addColorStop(0,'#13263200');depth.addColorStop(1,'#111e2cc7');
       d.fillStyle=depth;d.fillRect(0,79,W,107);
-      cached={loaded,plate};yardPlates.set(key,cached);
+      cached={loaded,plate:d.canvas};yardPlates.set(key,cached);
     }
-    const top=screenTop-3;c.drawImage(cached.plate,0,top);
+    const top=screenTop-3;c.drawImage(cached.plate,0,top,W,186);
     if(panel===2){
       const phase=(atmosphereTime(s)*.39)%1,radius=3+Math.floor(phase*29);
       c.save();c.globalAlpha=(1-phase)*.56;
@@ -873,6 +937,34 @@
         Math.sin(age*Math.PI)*strength);
     }
   }
+  let harbourMist;
+  function harbourAir(c,t){
+    if(!harbourMist){
+      const band=illustration(192,24);
+      for(let i=0;i<15;i++){
+        const x=noise(55+i*3)*192,y=9+noise(111+i)*7,rx=13+noise(241+i)*24;
+        for(const wrap of [-192,0,192])haze(band,tones.fog,x+wrap,y,rx,4+noise(i+33)*5,.19);
+      }
+      harbourMist=band.canvas;
+    }
+    // Slow sheets move at different depths across the distant loading quays.
+    for(let i=0;i<2;i++){
+      const scale=i===0?1:.74,span=192*scale,offset=(t*(i===0?2.5:4.1)+71*i)%span;
+      c.globalAlpha=i===0?.63:.38;
+      for(let x=offset-span;x<W;x+=span)c.drawImage(harbourMist,x,77+i*18,span,24*scale);
+    }
+    // Small silhouettes cross the open sky east of the crane, then leave the frame.
+    const phase=(t+4)%27;
+    for(let i=0;i<3;i++){
+      const x=405-phase*8+i*7;
+      if(x<241||x>W+4)continue;
+      const y=29+Math.sin(phase*.48+i*.35)*2+i*2.4;
+      const wing=Math.sin(t*5+i)*1.2-.6;
+      c.globalAlpha=Math.min(.7,(x-241)*.055);c.strokeStyle='#46575b';c.lineWidth=.67;
+      c.beginPath();c.moveTo(x-2.5,y+wing);c.quadraticCurveTo(x-1,y-.5,x,y+.6);
+      c.quadraticCurveTo(x+1,y-.5,x+2.1,y+wing*.8);c.stroke();
+    }
+  }
   function floatingDust(c,room,t,leaves){
     // Stable phases avoid both per-frame allocation and a burst when entering a room.
     for(let i=0;i<(leaves?13:8);i++){
@@ -913,6 +1005,34 @@
     rect(c,tip-2,y-4,5,8,'#57624d');rect(c,tip-3,y-2,7,4,'#747a50');
     rect(c,tip-1,y-3,3,6,'#d1b26a');rect(c,tip,y-2,2,3,'#edcc7c');
     rect(c,tip,y+4,1,2,'#82794b');
+  }
+  let greenhouseFrond;
+  function canopyBreeze(c,room,t){
+    if(!greenhouseFrond){
+      const leaf=illustration(37,48);
+      leaf.strokeStyle='#475b50';leaf.lineWidth=1.1;leaf.beginPath();leaf.moveTo(5,0);
+      leaf.bezierCurveTo(15,7,9,29,24,43);leaf.stroke();
+      for(let i=0;i<9;i++){
+        const v=i/9,x=8+6*v+6*v*v,y=4+i*4,spread=12*(1-v*.62);
+        for(const side of [-1,1]){
+          const dx=side*spread,endX=x+dx,endY=y+5+v*3;
+          leaf.beginPath();leaf.moveTo(x,y);
+          leaf.quadraticCurveTo(x+dx*.76,y-.8,endX,endY);
+          leaf.quadraticCurveTo(x+dx*.55,y+3.9,x,y+.6);leaf.closePath();
+          leaf.fillStyle=side<0?'#526c57':'#83916c';leaf.fill();
+          leaf.strokeStyle=side<0?'#708267':'#a2a27a';leaf.lineWidth=.35;
+          leaf.beginPath();leaf.moveTo(x,y+.25);leaf.quadraticCurveTo(x+dx*.67,y+1.2,endX,endY);leaf.stroke();
+        }
+      }
+      greenhouseFrond=leaf.canvas;
+    }
+    const wind=Math.sin(.49*t+room*.7)+.38*Math.sin(1.02*t);
+    for(let i=0;i<3;i++){
+      const seed=room*31+i*14,anchor=33+i*141+noise(seed)*23,size=.50+.36*noise(seed+4);
+      c.save();c.translate(anchor,-2);c.rotate((i-1)*.18+wind*.058);
+      c.scale((i%2?-1:1)*size,size);c.globalAlpha=.73;
+      c.drawImage(greenhouseFrond,-5,0,37,48);c.restore();
+    }
   }
   function viaductFreight(c,t,power){
     // Wheels sit on the viaduct's painted rails, a full depth layer behind the player.
@@ -968,6 +1088,7 @@
     c.save();c.translate(0,top);
     if(room>=20&&room<=28)zoomDistrict(c,0);
     if(room===0){
+      harbourAir(c,t);
       lightShaft(c,tones.sun,204,0,112,138,.23);
       lightShaft(c,tones.sun,252,0,75,100,.13);
       ventPlume(c,100,84,t,tones.fog,29,28,.19);
@@ -984,9 +1105,11 @@
     }else if((room>=11&&room<=19)||room===26){
       // Warm glasshouse skylights give way to cooler condenser vapour underground.
       const canopy=room>=14&&room<=19,shaftX=32+noise(room*8)*208;
-      lightShaft(c,canopy?tones.sun:tones.fog,shaftX,0,91,132,canopy?.23:.14);
+      const wind=canopy?Math.sin(.49*t+room*.7):0;
+      lightShaft(c,canopy?tones.sun:tones.fog,shaftX+wind*2,0,91,132,canopy?.24+wind*.035:.14);
       if(!canopy)ventPlume(c,74+noise(room)*212,122,t,tones.fog,22,15,.13);
       floatingDust(c,room,t,canopy);
+      if(canopy)canopyBreeze(c,room,t);
       if(room===15||room===19){
         seedLantern(c,room===15?36:88,room===15?39:27,t);
         seedLantern(c,room===15?281:318,room===15?25:51,t);
@@ -1013,20 +1136,40 @@
   }
   function paintedWater(c,image,inset,sy,sw,sh,top,t){
     // Refract only the water in the original painting, under its fixed waterline.
-    const line=Math.max(0,Math.ceil((280-sy)*178/sh));
+    const line=Math.max(0,Math.ceil((image.naturalHeight*.72-sy)*178/sh));
     for(let row=line;row<178;row+=3){
       const depth=(row-line)/Math.max(1,178-line),h=Math.min(3,178-row);
       const wave=Math.sin(row*.45+t*2.1)+.55*Math.sin(row*.91-t*1.2);
-      const offset=wave*depth*1.6,pad=depth*3;
+      const offset=wave*depth*sw/W*.85,pad=depth*sw/W*1.5;
       c.drawImage(image,inset+pad+offset,sy+row*sh/178,sw-2*pad,h*sh/178,0,top+row,W,h);
     }
+  }
+  let intakeRotor;
+  function runningIntake(c,image,crop,top,t){
+    // Only the blades turn. The riveted hub and masonry keep their painted light.
+    const cx=image.naturalWidth*.838,cy=image.naturalHeight*.386;
+    const rx=image.naturalWidth*.134,ry=image.naturalHeight*.268;
+    if(!intakeRotor){
+      intakeRotor=document.createElement('canvas');
+      intakeRotor.width=intakeRotor.height=Math.ceil(2*Math.max(rx,ry));
+      const d=intakeRotor.getContext('2d'),side=intakeRotor.width,mid=side/2;
+      d.drawImage(image,cx-rx,cy-ry,rx*2,ry*2,0,0,side,side);
+      const rim=d.createRadialGradient(mid,mid,0,mid,mid,mid);
+      rim.addColorStop(0,'transparent');rim.addColorStop(.19,'transparent');rim.addColorStop(.255,'black');
+      rim.addColorStop(.974,'black');rim.addColorStop(1,'transparent');
+      d.globalCompositeOperation='destination-in';d.fillStyle=rim;d.fillRect(0,0,side,side);
+    }
+    c.save();c.translate((cx-crop.x)*W/crop.w,top+(cy-crop.y)*178/crop.h);
+    c.scale(rx*W/crop.w,ry*178/crop.h);c.rotate(t*.24);
+    c.drawImage(intakeRotor,-1,-1,2,2);c.restore();
   }
   function drawDistrict(c,s,cameraY) {
     const image=images[paintedRooms[s.room]];
     if(!image?.complete||!image.naturalWidth)return false;
     const top=HUD+cameraY;
-    const {x:inset,y:sy,w:sw,h:sh}=districtCrop(s.room,image,cameraY);
+    const crop=districtCrop(s.room,image,cameraY),{x:inset,y:sy,w:sw,h:sh}=crop;
     c.drawImage(image,inset,sy,sw,sh,0,top,W,178);
+    if(s.room===1&&s.flags?.drained&&!reducedMotion?.matches)runningIntake(c,image,crop,top,s.t||0);
     if((s.room===1||s.room===2)&&!s.flags?.drained&&!reducedMotion?.matches){
       paintedWater(c,image,inset,sy,sw,sh,top,s.t||0);
     }
@@ -1218,11 +1361,6 @@
     oval(c,cx,cy,39,37,'#525d58');oval(c,cx,cy,36,34,'#293e42');
     for(let i=0;i<16;i++){
       const a=i*Math.PI/8,dx=Math.cos(a),dy=Math.sin(a);
-      const x=cx+dx*34,y=cy+dy*32,tangentX=-dy*7,tangentY=dx*7;
-      polygon(c,[[cx+dx*11,cy+dy*10],[x,y],[x+tangentX,y+tangentY],
-        [cx+dx*14+tangentX,cy+dy*13+tangentY]],i%4===0?'#55635d':'#465a58');
-      stroke(c,cx+dx*13,cy+dy*12,x,y,'#748278');
-      stroke(c,x,y,x+tangentX,y+tangentY,'#a29c83');
       rect(c,cx+dx*38,cy+dy*36,2,1,'#a09d87');
     }
     oval(c,cx,cy,13,12,'#56665f');oval(c,cx-1,cy-1,11,10,'#887f68');
@@ -1240,6 +1378,42 @@
       oval(c,x,y,3,2,'#78786c');rect(c,x,y,1,1,'#43494b');
       stroke(c,x+3,y+3,x+9,y-3,'#586361');
     }
+  }
+  let impeller=null;
+  function drawSluiceDrive(c,s,screenTop){
+    if(!impeller){
+      // Cast vanes curve back into the flow. The fixed axle cap and casing
+      // are in the painting, while all sixteen blades turn as one casting.
+      impeller=document.createElement('canvas');
+      impeller.width=impeller.height=72*BACKING_SCALE;
+      const g=impeller.getContext('2d');
+      g.scale(BACKING_SCALE,BACKING_SCALE);g.translate(36,36);
+      const copper=g.createLinearGradient(14,-2,34,5);
+      copper.addColorStop(0,'#3f5353');copper.addColorStop(.45,'#748078');
+      copper.addColorStop(.68,'#586a64');copper.addColorStop(1,'#465a59');
+      for(let i=0;i<16;i++){
+        g.save();g.rotate(i*Math.PI/8);
+        g.beginPath();g.moveTo(12,4);g.quadraticCurveTo(19,0,33,-5);
+        g.lineTo(35,1);g.quadraticCurveTo(23,1,13,8);g.closePath();
+        g.fillStyle=copper;g.fill();
+        g.beginPath();g.moveTo(13,4);g.quadraticCurveTo(22,-1,33,-4.5);
+        g.lineWidth=.65;g.strokeStyle=i%4===0?'#c4ae8a':'#949b88';g.stroke();
+        g.fillStyle='#716e5a';g.fillRect(28,-1,1.4,1.2);
+        g.restore();
+      }
+    }
+    const t=s.flags.drained?atmosphereTime(s):0;
+    c.save();c.translate(118,screenTop+62);c.scale(1,34/36);
+    c.rotate(t*.32);c.globalAlpha*=.9;c.imageSmoothingEnabled=true;
+    c.drawImage(impeller,-36,-36,72,72);c.restore();
+    // Wet aggregate rides the receding belt to the adjoining transfer mill.
+    c.save();c.translate(0,screenTop);
+    for(let i=0;i<5;i++){
+      const phase=(i/5+t*.043)%1,x=145+phase*236,y=93-phase*51.5;
+      c.globalAlpha=Math.min(1,phase*16,(1-phase)*16)*.78;
+      rect(c,x,y-2,4,2,'#57685f');rect(c,x+1,y-3,2,1,'#959481');
+    }
+    c.restore();
   }
   function bellmouthTrolley(c){
     // The bronze casting hangs from the travelling crane on its way to the Dock.
@@ -1317,22 +1491,24 @@
         d.drawImage(side,0,0);
       }
       rect(d,0,0,plate.width,plate.height,'#14282d38');
-      const detail=document.createElement('canvas');detail.width=W;detail.height=height;
-      const structure=detail.getContext('2d');
+      const structure=illustration(W,height);
       if(s.room===29)sluiceWheelhouse(structure);
       if(s.room===30)bellmouthTrolley(structure);
       if(s.room===31)freightGantry(structure);
-      patina(structure,W,detail.height,852*s.room,21);
-      d.globalAlpha=.84;d.imageSmoothingEnabled=false;d.drawImage(detail,0,0,plate.width,plate.height);
+      patina(structure,W,height,852*s.room,18);
+      d.globalAlpha=.84;d.drawImage(structure.canvas,0,0);
       cached={revision,plate};crossingPlates.set(s.room,cached);
     }
     c.drawImage(cached.plate,0,screenTop,W,height);
+    if(s.room===29)drawSluiceDrive(c,s,screenTop);
   }
   function drawBackground(c,s,{cameraY=0}={}){
+    c.save();c.imageSmoothingEnabled=true;
     drawBackdropArt(c,s,cameraY);
     passageScenery(c,s,cameraY);
     // Atmosphere belongs behind every platform, actor, collectible and weapon tell.
     districtAir(c,s,HUD+cameraY);
+    c.restore();
   }
   function drawBackdropArt(c,s,cameraY){
     if(drawDistrict(c,s,cameraY))return;
@@ -1660,6 +1836,7 @@
   }
   function drawSupports(c,blocks,s){
     for(const b of blocks){
+      if(b.suspended)continue;
       if(b.ceiling&&b.x>=0&&b.w>=42){
         // Recessed posts and trailing vine roots sit behind the playable edge.
         // Keep the silhouettes open underneath so the lower passage reads at speed.
@@ -1776,5 +1953,5 @@
   // Compatibility hooks for older callers. Decorative machinery was removed
   // deliberately; actual gates, devices, actors, and collision remain elsewhere.
   function removedDecoration(){}
-  root.DeepRelayEnvironment={version:26,ready,drawBackground,drawInteriorDetail,drawSolid,drawSupports,drawTerrain:drawSolid,drawCrane:removedDecoration,drawGantry:removedDecoration,drawSluice:removedDecoration,drawPumpDrive:removedDecoration,diagnostics:status,assets,roomFrames,viewport:{top:25,bottom:201}};
+  root.DeepRelayEnvironment={version:28,ready,drawBackground,drawInteriorDetail,drawSolid,drawSupports,drawTerrain:drawSolid,drawCrane:removedDecoration,drawGantry:removedDecoration,drawSluice:removedDecoration,drawPumpDrive:removedDecoration,diagnostics:status,assets,roomFrames,viewport:{top:25,bottom:201}};
 })(window);

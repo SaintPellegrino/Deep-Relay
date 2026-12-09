@@ -928,6 +928,7 @@
     if(s.room===22)viaductHeadworks();
     if(E)E.drawSupports(ctx,blocks,s);
     for(const b of blocks)tile(b,s);
+    window.DeepRelayLandmarks?.draw(ctx,s,C);
     if(s.room===0){
       // The backdrop supplies architecture; only real navigation markers are added.
       beacon(37,146,s.checkpoint===0);r(228,184,48,17,'#07121c');line(228,184,240,196,'#42606a');line(276,184,264,196,'#42606a');
@@ -1179,6 +1180,7 @@
     if(s.room===21){dispatchBooth(s);return;}
     interiorFloor(s);
     for(const b of C.solids(s))tile(b,s);
+    window.DeepRelayLandmarks?.draw(ctx,s,C);
     interiorDoor(C.DOOR,s.room===7?'ACCESS':s.room===10?'DEPOT':'OUTSIDE',true);
     if(s.room===6){
       // The panel pilot lamp shares the interlock state with the pressure door.
@@ -1190,7 +1192,6 @@
       const b=C.CONSOLE,online=s.flags.magnet&&s.flags.drained;
       r(b.x-2,b.y-3,24,25,'#5c7974');r(b.x+1,b.y+1,18,12,online?palette.mint:palette.ochre);r(b.x+4,b.y+4,12,5,'#153d48');r(b.x+2,b.y+16,3,2,palette.white);
       text(online?'PUMPS ONLINE':canUseDevice(s,'vault',b,35)?'START PUMPS [E]':'PUMP CONTROL',b.x-16,b.y-13,palette.mint,6);
-      text(s.flags.drained?'CHANNEL DRAINED':'RESTORE THE SUMP',94,127,s.flags.drained?palette.mint:palette.ochre,7);
     }else if(s.room===10){
       const nodes=C.COIL_NODES,sequence=s.coilSequence,b=C.COIL_CONSOLE,pulse=C.coilPulse(s);
       const cx=b.x+b.w/2,cy=b.y+b.h/2,showFault=s.t<s.coilFaultUntil;
@@ -1343,10 +1344,12 @@
       if(progress<0||progress>=1)continue;
       ctx.globalAlpha=(1-progress)*.8;
       if(mark.wall){
-        const spread=motionPreference?.matches?0:progress*5;
-        for(const offset of [-2,2]){
-          const x=mark.x-mark.wall*spread,y=mark.y+offset+progress*4;
-          line(x,y,x-mark.wall*2,y+offset*.5,'#91dedc');
+        // Short curved filings peel off the magnet wheel and fall back to the rail.
+        const t=motionPreference?.matches?0:progress;
+        for(let i=0;i<3;i++){
+          const reach=4+i*2,offset=(i-1)*3;
+          const x=mark.x-mark.wall*reach*Math.sin(t*Math.PI),y=mark.y+offset-9*t+18*t*t;
+          line(x,y,x+mark.wall*(2-i*.4),y+1-2*t,i===1?'#dbf4d3':'#80babd');
         }
       }else if(mark.overhead){
         ctx.save();ctx.translate(mark.x,mark.y);ctx.rotate(mark.angle);
@@ -1356,6 +1359,17 @@
         for(let i=0;i<(mark.pilot?1:3);i++){
           const x=Math.round(mark.x)+i*2;
           if(x>=mark.left&&x+2<=mark.right)ctx.fillRect(x,Math.round(mark.y)+(mark.wet?0:1),2,1);
+        }
+        if(mark.leaves&&!motionPreference?.matches){
+          // Read the ground through the treads: foliage rolls over and settles behind the wheel.
+          for(let i=0;i<2;i++){
+            const t=Math.min(1,progress*(1.35+i*.3));
+            const x=mark.x-mark.direction*(5+6*i)*t,y=mark.y-1-(6+3*i)*4*t*(1-t);
+            if(x<mark.left+2||x>mark.right-2)continue;
+            ctx.save();ctx.translate(x,y);ctx.rotate(mark.direction*(mark.phase+i+2.7*t));
+            ctx.fillStyle=i?'#aa9c61':'#86945d';ctx.beginPath();ctx.moveTo(-2,0);
+            ctx.quadraticCurveTo(0,-2.5,2,0);ctx.quadraticCurveTo(0,1.5,-2,0);ctx.fill();ctx.restore();
+          }
         }
       }
     }
@@ -1434,6 +1448,32 @@
     if(weaponFX)weaponFX.drawShot(ctx,shot,s);else r(shot.x,shot.y,shot.w,shot.h,shot.enemy?palette.pink:palette.ochre);
     if(shot.conductive){r(shot.x,shot.y+2,5,1,'#b4f0d8');r(shot.x+2,shot.y,1,5,'#eff9bc');}
   }
+  // Tint just the nearby masonry and steel. The projectile keeps its own silhouette in open air.
+  const shellLightMaps=new Map();
+  function lightTerrain(terrain,shots){
+    for(const shot of shots){
+      if(shot.enemy||shot.pilot)continue;
+      const x=shot.x+shot.w/2,y=shot.y+shot.h/2,charged=!!shot.charged,radius=charged?39:26;
+      let clipped=false;
+      for(const b of terrain){
+        if(b.x>x+radius||b.x+b.w<x-radius||b.y>y+radius||b.y+b.h<y-radius)continue;
+        if(!clipped){ctx.save();ctx.beginPath();clipped=true;}
+        ctx.rect(b.x,b.y,b.w,b.h);
+      }
+      if(!clipped)continue;
+      ctx.clip();
+      let map=shellLightMaps.get(charged);
+      if(!map){
+        map=document.createElement('canvas');map.width=map.height=96;
+        const d=map.getContext('2d'),g=d.createRadialGradient(48,48,0,48,48,48);
+        const rgb=charged?'102,225,228':'255,168,74';
+        g.addColorStop(0,'rgba('+rgb+',0.64)');g.addColorStop(.48,'rgba('+rgb+',0.28)');g.addColorStop(1,'rgba('+rgb+',0)');
+        d.fillStyle=g;d.fillRect(0,0,96,96);shellLightMaps.set(charged,map);
+      }
+      ctx.globalCompositeOperation='screen';ctx.imageSmoothingEnabled=true;
+      ctx.drawImage(map,x-radius,y-radius,2*radius,2*radius);ctx.restore();
+    }
+  }
   function drawLandscape(s,showPlayer=true){
     const view=navigation.cameraFrame(C,s);
     const overhead=s.mode==='vault';
@@ -1452,6 +1492,7 @@
       ctx.save();ctx.translate(layer.x,0);
       ctx.beginPath();ctx.rect(0,-C.H,C.W,3*C.H);ctx.clip();
       if(overhead)vaultScene(region);else sideScene(region,terrain);
+      if(!motionPreference?.matches)lightTerrain(terrain,region.shots);
       if(!here){
         ctx.fillStyle='#051822';
         for(const e of region.enemies)contactShadow(e,terrain,false);
@@ -1677,7 +1718,9 @@
       nextBoot*=-1;
       rememberEffect(contactMarks,{x:bootX,y:bootY,overhead,angle},s.t,1.15);
     }else if(support){
-      rememberEffect(contactMarks,{x:trackX-2,y,metal,wet,pilot,
+      const zone=C.WORLD_ROOMS[s.room].zone;
+      const leaves=!wet&&!metal&&(support.structure==='root'||(zone==='canopy'||zone==='moss')&&y===C.FLOOR);
+      rememberEffect(contactMarks,{x:trackX-2,y,metal,wet,pilot,leaves,direction:Math.sign(p.vx),phase:trackX*.2,
         left:Math.max(support.x,wet?pool.left:support.x),right:Math.min(support.x+support.w,wet?pool.right:support.x+support.w)},s.t,wet?.45:.95);
     }
   }
