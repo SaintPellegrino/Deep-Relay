@@ -39,8 +39,10 @@
     return {x:left+(width-w)/2,y:top+(height-h)/2,w,h};
   }
   function districtCrop(room,image,cameraY){
-    const left=room===2?100:0,w=image.naturalWidth-left;
-    return backdropCrop(image,left,16+cameraY*.18,w,w*178/W);
+    // The intake turbine belongs to Flooded Approach. Downstream, follow the
+    // channel along the arches on the left bank of the same painting.
+    const channel=room===2,w=image.naturalWidth*(channel ? .61 : 1);
+    return backdropCrop(image,0,(channel ? 82 : 16)+cameraY*.18,w,w*178/W);
   }
   function zoomDistrict(c,top){
     c.translate(W/2,top+89);c.scale(BACKDROP_ZOOM,BACKDROP_ZOOM);c.translate(-W/2,-top-89);
@@ -571,8 +573,7 @@
       c.restore();
     }
   }
-  // The Dock sits at the warm, staffed end of the line. The canopy and pump
-  // hall are recessed behind the existing beacon, Listening Cut door and rover.
+  // The recessed canopy frames the Dock's beacon and rover.
   const stationLayers=new Map();
   function mineralWear(c,w,h,sourceX,sourceY){
     if(!sourceReady())return;
@@ -1134,10 +1135,6 @@
     }
     if(condenser){
       for(const x of [-14,12]){rect(c,x,y+6,2,6,'#6e7755');rect(c,x+2,y+7,3,2,'#86915e');}
-    }else{
-      rect(c,-1,y+5,3,7,'#6a6d60');
-      oval(c,0,y+15,7,6,'#424e4e');oval(c,0,y+15,5,4,'#a5815b');
-      oval(c,0,y+15,3,2,'#33494a');rect(c,-1,y+11,2,8,'#997d60');
     }
   }
   function canopyCrossing(c,y,west){
@@ -1182,7 +1179,6 @@
       const d=plate.getContext('2d'),y=88+west%4*7;
       d.translate(46,64);
       if(west>=14&&west<=18)canopyCrossing(d,y,west);
-      else if(west===2)pipeCrossing(d,y,false);
       else if(west===31)canopyCrossing(d,y,west);
       else if(west>=20||west===8||west===9)overheadSpan(d,y,[26,27,28,30].includes(west));
       else pipeCrossing(d,y,west===12);
@@ -1381,9 +1377,7 @@
     yard:{cap:'#b6c0b1',lip:'#75868c',joint:'#202c38',foot:'#303e47',faces:['#495e68','#4f6268','#455764','#58686a'],facet:'#70838a',vein:'#8b9998'},
     kiln:{cap:'#cab395',lip:'#8b7969',joint:'#302c32',foot:'#423c3f',faces:['#665850','#6b5d54','#625656','#715f53'],facet:'#877768',vein:'#ad9176'}
   };
-  // In the Sump crops these three waterfall mouths meet the floor. Coordinates follow the room frame.
-  const spillways={2:[168,185,204],3:[164,173,187],4:[165,172],5:[177,185,203],11:[187,200]};
-  function wetStone(c,w,h,p,rand,room,worldX){
+  function wetStone(c,w,h,p,rand,ground){
     const moss=p===rockColors.moss;
     if(!moss&&p!==rockColors.sump)return;
     for(let x=rand(17)-8;x<w;x+=32+rand(52)){
@@ -1397,33 +1391,23 @@
         if(hang>3)rect(c,x+xx,3+hang,1,1,moss?'#384b41':'#304c4c');
       }
     }
-    if(worldX==null)return;
-    // Seepage persists below these limestone lips after the water above drains.
-    const centers=(spillways[room]||[]).map(x=>x*2-worldX);
-    const spillCount=centers.length;
-    for(let x=18+rand(45);x<w;x+=95+rand(116))centers.push(x);
-    for(const [index,center] of centers.entries()){
-      if(center<-12||center>w+12)continue;
-      const spill=index<spillCount,run=Math.min(h-4,(spill?29:15)+rand(24)),width=4+rand(6),kink=rand(5)-2;
+    if(!ground)return;
+    for(let center=18+rand(45);center<w;center+=95+rand(116)){
+      const run=Math.min(h-4,15+rand(24)),width=4+rand(6),kink=rand(5)-2;
       for(let i=-width;i<=width;i++){
         const lane=Math.abs(i)/width,taper=1-lane*lane;
         const length=Math.round(run*taper*(.45+.5*Math.cos(i*1.07)**2));
         for(let dy=2;dy<length;dy++){
           const shift=Math.round(kink*Math.min(1,(dy-2)/14));
-          const color=i===-1&&dy<run*.7?(spill?'#aacac3ae':'#92aea254'):i<0?(spill?'#709e9ba6':'#62827d61'):'#203e4966';
+          const color=i===-1&&dy<run*.7?'#92aea254':i<0?'#62827d61':'#203e4966';
           rect(c,center+i+shift,dy,1,1,color);
         }
-      }
-      if(spill){
-        rect(c,center-width+2,0,width*2-3,2,'#658c8c');
-        rect(c,center-width+2,0,width-1,1,'#c2d4c3');
-        rect(c,center-2,0,3,2,'#adc9be');
       }
       rect(c,center-width+2,2,width+1,1,'#a8b8a79e');
       rect(c,center+kink-2,run-3,3,1,'#78948b72');
     }
   }
-  function rockFace(c,w,h,rand,p,worldX,room){
+  function rockFace(c,w,h,rand,p,ground=false){
     rect(c,0,0,w,h,p.joint);
     const spacing=16,columns=Math.ceil(w/spacing)+1;
     let ceiling=Array(columns).fill(2),deepest=2;
@@ -1499,7 +1483,7 @@
     for(let x=3+rand(10);x<w;x+=27+rand(35)){
       rect(c,x,4,7+rand(14),1,p.facet);rect(c,x+1,5,4+rand(6),1,p.lip);
     }
-    wetStone(c,w,h,p,rand,room,worldX);
+    wetStone(c,w,h,p,rand,ground);
   }
   function bolt(c,x,y){
     rect(c,x,y,4,3,'#1c2d34');rect(c,x+1,y-1,2,1,'#7f9090');
@@ -1600,7 +1584,7 @@
     const d=layer.getContext('2d');
     if(room===29)railBed(d,w,h,rand,rockColors.sump);
     if(room===30)berthFloor(d,w,rand);
-    if(room===31)rockFace(d,w,h,rand,rockColors.moss,0,11);
+    if(room===31)rockFace(d,w,h,rand,rockColors.moss,true);
     const change=d.createLinearGradient(w*.30,0,w*.72,0);
     change.addColorStop(0,'transparent');change.addColorStop(1,'#000');
     d.globalCompositeOperation='destination-in';d.fillStyle=change;d.fillRect(0,0,w,h);
@@ -1728,13 +1712,13 @@
       else if(b.structure==='root')rootFace(ctx,width,height,b.ceiling,rand);
       else if(b.structure==='deck')catwalk(ctx,width,height);
       else if(b.structure==='belt')beltFrame(ctx,width,height);
-      else if(b.structure==='bank')rockFace(ctx,width,height,rand,p,b.x*TERRAIN_SCALE,s.room);
+      else if(b.structure==='bank')rockFace(ctx,width,height,rand,p,true);
       else if(interior)pressurePanel(ctx,width,height,rand);
       else if(b.metal&&b.h>30)magneticRail(ctx,width,height);
       else if(b.metal||!ground&&b.h<=12)beam(ctx,width,height,rand);
       else if(!ground&&w<=24&&h>=54)shutter(ctx,width,height,rand);
       else if(ground&&(yard||s.room===8||s.room===9||s.room===31))railBed(ctx,width,height,rand,p);
-      else rockFace(ctx,width,height,rand,p,ground?b.x*TERRAIN_SCALE:null,s.room);
+      else rockFace(ctx,width,height,rand,p,ground);
       if(['roof','root','belt','deck'].includes(b.structure)){
         patina(ctx,width,height,s.room*107+b.x+b.y,18);
         const material=ctx.createLinearGradient(0,0,0,height);

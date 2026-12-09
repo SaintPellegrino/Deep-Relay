@@ -383,25 +383,36 @@
     }
   }
   function arrow(label,x,y,color=palette.mint){text(label,x,y,color,6);}
-  function hatch(x,y,label){
-    if(S)S.drawSignal(ctx,{x:x+7,y:y+14},state.t);else r(x+9,y+10,6,14,palette.mint);
-    // Quiet corner marks identify an interaction without covering the source architecture.
-    for(const [dx,dy] of [[2,5],[21,5],[2,22],[21,22]]){r(x+dx,y+dy,3,1,'#729691');}
-    text(label,x-1,y-8,palette.mint,6);
+  function showingActions(s){
+    return s===state&&started&&!crossing&&!s.paused&&!s.map&&!s.won;
   }
-  function serviceHatch(b){
+  function canUseDevice(s,mode,box,radius){
+    return showingActions(s)&&s.mode===mode&&(mode!=='rover'||s.p.grounded)&&
+      C.near(s.p,box,radius)&&!C.entranceAt(s);
+  }
+  function instrumentPanel(b,label,online){
+    // A meter and lever on a pedestal distinguish controls from a traversable hatch.
+    const x=b.x+Math.round(b.w/2)-9,y=b.y+b.h-26,light=online?palette.mint:palette.ochre;
+    r(x+7,y+13,5,12,'#52625f');r(x+4,y+24,11,2,'#738079');
+    r(x,y,18,15,'#374a4e');r(x,y,18,2,'#92a39b');r(x+2,y+3,10,6,'#152d34');
+    for(let i=0;i<3;i++)r(x+3+i*3,y+7-i,2,1+i,light);
+    r(x+13,y+5,3,7,'#1d3035');r(x+13,online?y+5:y+9,4,2,light);
+    text(label,x-4,y-8,light,6);
+  }
+  function serviceHatch(b,label,open=true){
     const x=b.x,y=b.y,w=b.w,h=b.h;
     // A recessed watertight door: its handle, sill and work light belong to the usable opening.
     r(x,y+h-3,w,3,'#162a31');
     r(x+1,y+3,w-2,h-4,'#819089');r(x+4,y+1,w-8,3,'#657b78');
     r(x+3,y+5,w-6,h-7,'#192f35');r(x+5,y+7,w-10,h-11,'#355155');
     r(x+6,y+8,w-12,1,'#627977');r(x+5,y+h-7,w-10,2,'#243b41');
-    r(x+7,y+3,w-14,2,'#a3d9c4');r(x+8,y+3,w-16,1,'#e2f3ce');
+    r(x+7,y+3,w-14,2,open?'#a3d9c4':'#c08b5b');r(x+8,y+3,w-16,1,open?'#e2f3ce':'#efba7c');
     r(x+7,y+10,3,5,'#18363e');r(x+7,y+10,3,1,'#769da0');
     r(x+w-9,y+12,4,2,'#daaa63');r(x+w-7,y+13,2,3,'#a37f53');
     for(const side of [2,w-4]){r(x+side,y+6,2,1,'#adbaab');r(x+side,y+h-5,2,1,'#536967');}
     r(x+2,y+h-2,w-4,1,'#9ca895');
-    text('SERVICE [E]',x-1,y-8,palette.mint,6);
+    if(!open)r(x+4,y+12,w-8,3,'#b48663');
+    text(label,x-1,y-8,open?palette.mint:palette.ochre,6);
   }
   function receiverLamp(x,y,lit,awake){
     r(x-4,y-3,9,7,'#101b27');
@@ -432,8 +443,10 @@
       r(cabinet.x,cabinet.y,cabinet.w,cabinet.h,'#293b40');
       r(cabinet.x+1,cabinet.y+1,cabinet.w-2,8,'#546e68');
       for(const offset of [4,10])circle(cabinet.x+offset,cabinet.y+5,2,s.flags.dockRecorder?'#687b75':'#edce89');
-      if(s.mode==='pilot'&&s.p.x>grate.x+grate.w)
-        text(s.flags.dockRecorder?'< EXIT':'TAPE [E]',cabinet.x-5,cabinet.y-9,palette.mint,6);
+      if(s===state&&s.mode==='pilot'&&s.p.x>=336&&s.p.y+s.p.h>160){
+        const atTape=showingActions(s)&&answered&&!s.flags.dockRecorder&&s.p.x+s.p.w/2>=352;
+        text(s.flags.dockRecorder?'TAPE TAKEN':atTape?'TAPE [E]':'TAPE',cabinet.x-5,cabinet.y-9,palette.mint,6);
+      }
     }
   }
   function crownRelay(e){
@@ -577,8 +590,7 @@
     for(const {to,color} of liftStops.get(s.room)||[]){
       const point=C.exitPoint(s.room,to),cx=Math.round(point.x),deck=Math.round(point.y)+13;
       const open=C.passageOpen(s,s.room,to),down=C.passage(s.room,to).dy>0;
-      const west=cx<25,east=cx>C.W-25,button=west?' <':east?' >':' [E]';
-      const label=(down?'DOWN ':'UP ')+C.NAMES[to]+(open?button:' / LOCKED');
+      const label=(down?'DOWN ':'UP ')+C.NAMES[to]+(open?'':' / OFFLINE');
       const paint=open?color:'#c08c72';
       // Matching guide rails and a directional lamp remain visible behind the rover.
       r(cx-15,deck-38,30,3,'#33494d');r(cx-12,deck-39,24,2,'#7c8e87');
@@ -661,8 +673,9 @@
     r(b.x+2,b.y+3,b.w-4,b.h-6,'#293b40');
     r(b.x+5,b.y+b.h-6,b.w-10,2,'#b69b69');
     if(!s.flags.repeater)radioBox(cx,b.y+b.h/2-3,true);
-    text(s.flags.repeater?'CRADLE EMPTY':'REPEATER [E]',b.x-13,b.y-11,s.flags.repeater?'#acb6a6':palette.ochre,6);
-    interiorDoor(C.DOOR,'THROAT [E]',true);
+    const rackLabel=s.flags.repeater?'CRADLE EMPTY':canUseDevice(s,'vault',b,30)?'TAKE REPEATER [E]':'REPEATER';
+    text(rackLabel,b.x-13,b.y-11,s.flags.repeater?'#acb6a6':palette.ochre,6);
+    interiorDoor(C.DOOR,'THROAT',true);
   }
   function kilnEquipment(s){
     const a=C.YARD.emitter,c=C.YARD.coupler,arc=s.arc;
@@ -718,7 +731,7 @@
     const yard=C.YARD;
     if(s.room===20){
       beacon(42,146,s.checkpoint===20);
-      dispatchDoor(yard.hatch,'DISPATCH [E]',true);
+      dispatchDoor(yard.hatch,'DISPATCH',true);
       arrow('VIADUCT >',322,170);
     }else if(s.room===22){
       arrow('< THROAT',6,171);arrow('KILN >',339,171);
@@ -736,7 +749,8 @@
       receiverLamp(b.x+b.w/2,b.y+8,false,live);
       const pivotX=b.x+b.w/2,pivotY=b.y+b.h-7,endX=pivotX+(live?6:-6);
       line(pivotX,pivotY,endX,pivotY-6,'#cdbf93');r(endX-2,pivotY-7,5,3,live?palette.mint:palette.ochre);
-      text(live?'LINE LIVE':'POWER [E]',b.x-5,b.y-10,live?palette.mint:palette.ochre,6);
+      const label=live?'LINE LIVE':!s.flags.yardCoupler?'LINE OFFLINE':canUseDevice(s,'rover',b,35)?'POWER [E]':'POWER LEVER';
+      text(label,b.x-5,b.y-10,live?palette.mint:palette.ochre,6);
     }
   }
   function foundryGong(s){
@@ -748,7 +762,7 @@
       line(post,cy-19,cx+side*3+sway,cy-8,'#948c74');r(post-3,C.FLOOR-2,6,2,'#697472');
     }
     r(cx-15,cy-20,31,3,'#69533f');r(cx-14,cy-20,29,1,'#c3a177');
-    const nearGong=Math.abs(s.p.x+s.p.w/2-cx)<49;
+    const nearGong=canUseDevice(s,'rover',b,34)&&s.bellFlash<=.96;
     text(nearGong?'RING [E]':'GONG',cx-(nearGong?14:8),cy-29,'#eed6a0',6);
     ctx.save();ctx.translate(cx+sway,cy);
     const widths=[3,5,6,7,7,8,8,8,8,8,7,7,6,5,3];
@@ -805,7 +819,7 @@
         r(cx-w,cy+dy,w*2,2,ink);
       }
       r(cx-4,cy-4,3,3,'#e9ffe4');r(cx+3,cy-1,2,2,'#afd7c2');
-      text('ECHO LENS [E]',b.x-9,y-7,'#ccead0',6);
+      text(s.flags.bellWall&&canUseDevice(s,'rover',b,32)?'FIT LENS [E]':'ECHO LENS',b.x-9,y-7,'#ccead0',6);
     }
   }
   function soundingRooms(s){
@@ -869,7 +883,8 @@
     r(panel.x+6,panel.y+10,2,7,'#d5d9ac');r(panel.x+3,panel.y+12,8,3,'#d5d9ac');
     line(panel.x+13,panel.y+8,panel.x+17,panel.y+12,'#969983');
     line(panel.x+17,panel.y+12,panel.x+15,panel.y+18,'#969983');
-    text('HULL SERVICE [E]',301,panel.y-9,'#bad4ba',6);
+    const repair=s.hp.rover<C.maxHealth(s)&&canUseDevice(s,'rover',panel,28);
+    text(repair?'REPAIR [E]':'HULL SERVICE',301,panel.y-9,'#bad4ba',6);
     crossingSign(s,304);
   }
   function viaductHeadworks(){
@@ -904,8 +919,9 @@
     r(x-9,foot-25,10,5,'#192d33');r(x-8,foot-24,8,2,'#81bbbe');
     const open=C.passageOpen(s,s.room,other);
     r(x+4,foot-12,3,3,open?'#bbddae':'#da9c77');
-    const label=s.room===22?'SLUICE [E]':'VIADUCT [E]';
-    r(x-23,foot-42,47,9,'#17323a');text(label,x-19,foot-41,'#b0ded9',6);
+    if(!open)r(x-9,foot-16,18,3,'#b38a67');
+    const label=s.room===22?'TO SLUICE':'TO VIADUCT';
+    r(x-22,foot-42,44,9,'#17323a');text(label,x-18,foot-41,open?'#b0ded9':palette.ochre,6);
   }
   function sideScene(s,blocks){
     backdrop(s);
@@ -924,11 +940,11 @@
     }
     if(s.room===1){
       approachPuddle(s);
-      serviceHatch(C.HATCH);beacon(106,146,s.checkpoint===1);
+      serviceHatch(C.HATCH,'SERVICE ACCESS');beacon(106,146,s.checkpoint===1);
       if(!s.flags.drained){text('PUMP GATE',307,93,'#ffd19b',6);}else{arrow('DRAIN CHANNEL >',280,171);text('PUMPS ONLINE',226,156,palette.mint,6);}
     }
     if(s.room===2){
-      arrow('< APPROACH',5,158);arrow('SLUICE >',345,158);
+      arrow('< APPROACH',5,158);
       if(!s.flags.chassis){const item=C.CHASSIS||{x:300,y:48,w:12,h:12};r(item.x,item.y,item.w,item.h,'#694e38');r(item.x+2,item.y+2,item.w-4,item.h-4,palette.ochre);r(item.x+5,item.y+3,2,6,palette.white);r(item.x+3,item.y+5,6,2,palette.white);}
       else text('CHASSIS FITTED',267,48,palette.mint,6);
       if(!s.flags.drainCache){
@@ -951,12 +967,12 @@
       if(guardian&&guardian.relay)crownRelay(guardian);
     }
     if(s.room===8){
-      text('CONVEYOR GALLERY',124,35,'#b29b6a',7);arrow('< SLUICE',8,169,palette.ochre);arrow('RUSTLUNG DEPOT >',281,169,palette.ochre);
+      text('CONVEYOR GALLERY',124,35,'#b29b6a',7);arrow('RUSTLUNG DEPOT >',281,169,palette.ochre);
     }
     if(s.room===9){
       text('RUSTLUNG / SLAG PRESS',120,35,'#c49a66',7);arrow('< CONVEYORS',7,170,palette.ochre);
       if(s.flags.depotClear)beacon(100,146,s.checkpoint===9);
-      const b=C.DEPOT_HATCH||{x:318,y:160,w:24,h:24};hatch(b.x,b.y,s.flags.depotClear?'COILS [E]':'PRESS LOCK');
+      serviceHatch(C.DEPOT_HATCH,s.flags.depotClear?'COIL CHAMBER':'PRESS LOCK',s.flags.depotClear);
       for(const x of [9,372]){
         r(x,150,3,34,'#3e4848');
         for(let y=152;y<182;y+=7)r(x,y,3,3,'#d5a361');
@@ -977,8 +993,9 @@
     }
     if(s.room===13){
       text('COOLANT HEART',148,37,'#b5d9e7',7);arrow('< CONDENSER',7,172);
-      const b=C.COOLING_CONSOLE||{x:326,y:154,w:22,h:30};
-      hatch(b.x,b.y,s.flags.cooling?'COOLING ONLINE':s.flags.wardenClear?'COOLING [E]':'WARDEN LOCK');
+      const b=C.COOLING_CONSOLE,ready=s.flags.wardenClear&&!s.flags.cooling;
+      const label=s.flags.cooling?'COOLING ONLINE':!ready?'WARDEN LOCK':canUseDevice(s,'rover',b,34)?'FIT JACKET [E]':'COOLING';
+      instrumentPanel(b,label,ready||s.flags.cooling);
     }
     if(s.room>=14&&s.room<=19){
       if(s.room===14){beacon(44,146,s.checkpoint===14);arrow('LANTERN >',313,169);}
@@ -986,7 +1003,11 @@
       if(s.room===16){arrow('< LANTERN',6,169);arrow('GLASSROOT >',297,91);}
       if(s.room===17){beacon(44,146,s.checkpoint===17);text('JUMP THE BREAK',155,159,palette.ochre,6);arrow('< BRAMBLE',6,169);arrow('THORNWATCH >',292,169);}
       if(s.room===18){arrow('< GLASSROOT',6,169);arrow('ORCHARD >',310,169);}
-      if(s.room===19){const b=C.CANOPY_RELAY;hatch(b.x,b.y,s.flags.canopyRelay?'RELAY ONLINE':'RESTORE [E]');arrow('< THORNWATCH',6,169);}
+      if(s.room===19){
+        const b=C.CANOPY_RELAY,ready=C.canopyReady(s);
+        const label=s.flags.canopyRelay?'RELAY ONLINE':!ready?'RELAY OFFLINE':canUseDevice(s,'rover',b,35)?'RESTORE [E]':'RELAY';
+        instrumentPanel(b,label,ready||s.flags.canopyRelay);arrow('< THORNWATCH',6,169);
+      }
     }
     if(s.room>=20&&s.room<=25)switchyard(s);
     if(s.room>=26&&s.room<=28)soundingRooms(s);
@@ -1158,14 +1179,17 @@
     if(s.room===21){dispatchBooth(s);return;}
     interiorFloor(s);
     for(const b of C.solids(s))tile(b,s);
-    interiorDoor(C.DOOR,s.room===7?'ACCESS [E]':s.room===10?'DEPOT [E]':'OUTSIDE [E]',true);
+    interiorDoor(C.DOOR,s.room===7?'ACCESS':s.room===10?'DEPOT':'OUTSIDE',true);
     if(s.room===6){
       // The panel pilot lamp shares the interlock state with the pressure door.
-      r(116,51,1,2,s.flags.accessClear?palette.mint:palette.ochre);
-      interiorDoor(C.INNER_DOOR||{x:336,y:44,w:28,h:28},s.flags.accessClear?'CONTROL [E]':'INTERLOCK',!!s.flags.accessClear);
-      text(s.flags.accessClear?'INTERLOCK OPEN':'CLEAR THE MAINTENANCE ENCOUNTER',s.flags.accessClear?250:135,34,s.flags.accessClear?palette.mint:palette.ochre,6);
+      const open=C.passageOpen(s,6,7);
+      r(116,51,1,2,open?palette.mint:palette.ochre);
+      interiorDoor(C.INNER_DOOR,open?'PUMP CONTROL':'INTERLOCK',open);
+      text(open?'INTERLOCK OPEN':'CLEAR THE MAINTENANCE ENCOUNTER',open?250:135,34,open?palette.mint:palette.ochre,6);
     }else if(s.room===7){
-      const b=C.CONSOLE;r(b.x-2,b.y-3,24,25,'#5c7974');r(b.x+1,b.y+1,18,12,s.flags.magnet?palette.mint:palette.ochre);r(b.x+4,b.y+4,12,5,'#153d48');r(b.x+2,b.y+16,3,2,palette.white);text(s.flags.magnet?'PUMPS ONLINE':'CONSOLE [E]',b.x-16,b.y-13,palette.mint,6);
+      const b=C.CONSOLE,online=s.flags.magnet&&s.flags.drained;
+      r(b.x-2,b.y-3,24,25,'#5c7974');r(b.x+1,b.y+1,18,12,online?palette.mint:palette.ochre);r(b.x+4,b.y+4,12,5,'#153d48');r(b.x+2,b.y+16,3,2,palette.white);
+      text(online?'PUMPS ONLINE':canUseDevice(s,'vault',b,35)?'START PUMPS [E]':'PUMP CONTROL',b.x-16,b.y-13,palette.mint,6);
       text(s.flags.drained?'CHANNEL DRAINED':'RESTORE THE SUMP',94,127,s.flags.drained?palette.mint:palette.ochre,7);
     }else if(s.room===10){
       const nodes=C.COIL_NODES,sequence=s.coilSequence,b=C.COIL_CONSOLE,pulse=C.coilPulse(s);
@@ -1190,12 +1214,14 @@
         r(n.x+6,n.y+4,6,10,lit?palette.white:done?palette.mint:'#5c7668');r(n.x+4,n.y+8,10,2,lit?palette.ochre:done?palette.white:'#a8a57c');
         if(lit||showFault&&sequence>0&&i===sequence-1){r(n.x-3,n.y-3,n.w+6,2,lit?palette.ochre:palette.mint);r(n.x-3,n.y-2,2,n.h+4,lit?palette.ochre:palette.mint);}
         if(showFault&&s.coilFaultNode===i){line(n.x+3,n.y+3,n.x+15,n.y+15,palette.rust);line(n.x+15,n.y+3,n.x+3,n.y+15,palette.rust);}
-        text(n.id.toUpperCase(),n.x-1,n.y+n.h+4,done?palette.mint:'#aabbb0',6);
+        const label=n.id.toUpperCase()+(sequence<3&&!done&&canUseDevice(s,'vault',n,29)?' [E]':'');
+        text(label,n.x-1,n.y+n.h+4,done?palette.mint:'#aabbb0',6);
       }
       r(b.x-4,b.y-4,b.w+8,b.h+8,'#0b202a');r(b.x,b.y,b.w,b.h,'#768675');r(b.x+3,b.y+3,b.w-6,b.h-6,'#193f43');
       circle(b.x+12,b.y+12,7,s.flags.pulseCoil?'#2f7774':sequence===3?'#a18249':'#3a5554');circle(b.x+12,b.y+12,3,s.flags.pulseCoil?palette.mint:sequence===3?palette.ochre:'#60776b');
-      text(s.flags.pulseCoil?'PULSE COIL FITTED':sequence===3?'INSTALL [E]':'REPLAY [E]',b.x+b.w+5,b.y-2,s.flags.pulseCoil?palette.mint:palette.ochre,6);
-      text(s.flags.pulseCoil?'CHARGED SHOTS RELEASE A SHOCKWAVE':'LATCH [E]',s.flags.pulseCoil?92:164,184,s.flags.pulseCoil?palette.mint:'#98a99a',6);
+      const atConsole=canUseDevice(s,'vault',b,32);
+      const label=s.flags.pulseCoil?'PULSE COIL FITTED':atConsole?(sequence===3?'INSTALL [E]':'REPLAY [E]'):'COIL CONSOLE';
+      text(label,b.x+b.w+5,b.y-2,s.flags.pulseCoil?palette.mint:palette.ochre,6);
     }
   }
   function hud(s){if(HUD)HUD.draw(ctx,s,C,S,{controller:lastInput==='gamepad',touch:lastInput==='touch'});}
@@ -1489,9 +1515,22 @@
     ctx.restore();
   }
 
-  function drawWorld(s){
-    if(!crossing)drawLandscape(s);
-    else{
+  function drawEntrancePrompt(s,prompt,locked){
+    const p=s.p,view=navigation.cameraFrame(C,s);
+    const center=p.x+p.w/2-view.x,top=p.y-renderViewY(s.room);
+    ctx.save();ctx.font='7px Consolas, "Courier New", monospace';
+    const width=Math.ceil(ctx.measureText(controlText(prompt)).width)+12;
+    const x=Math.max(3,Math.min(C.W-width-3,Math.round(center-width/2)));
+    const y=Math.max(viewport.top+12,Math.min(viewport.top+viewport.height-13,Math.round(top<viewport.top+49?top+p.h+7:top-36)));
+    const color=locked?palette.ochre:palette.mint;
+    r(x,y,width,12,'#12292f');r(x,y,2,12,color);r(x+2,y+11,width-2,1,'#507371');
+    text(prompt,x+6,y+2,color,7);ctx.restore();
+  }
+  function drawWorld(s,prompt,locked){
+    if(!crossing){
+      drawLandscape(s);
+      if(prompt)drawEntrancePrompt(s,prompt,locked);
+    }else{
       if(!crossing.arrival){
         drawLandscape(s,!crossing.traveller);
         crossing.arrival=captureLandscape();
@@ -1522,8 +1561,11 @@
   }
   function draw(s){
     ctx.imageSmoothingEnabled=false;ctx.clearRect(0,0,C.W,C.H);
+    const entrance=showingActions(s)?C.entranceAt(s):null;
+    const locked=entrance?.action==='locked';
+    const prompt=entrance?(locked?'':'[E] ')+entrance.label:'';
     if(!started && s.paused && !s.won)launchCard(s);
-    else drawWorld(s);
+    else drawWorld(s,prompt,locked);
     if(started&&s.paused&&!s.won){
       overlay('PAUSED',lastInput==='touch'?'Tap Resume to continue':lastInput==='gamepad'?'Press Start or click to resume':'Press Enter or click to resume');
     }
@@ -1532,7 +1574,7 @@
     document.getElementById('pause').textContent=s.paused?(started?'Resume':loadedSave?'Continue':'Play'):'Pause';
     if(repeaterButton)repeaterButton.hidden=!s.flags.repeater;
     const controller=lastInput==='gamepad';
-    let status=controlText(s.messageTime>0?s.message:C.objective(s));
+    let status=controlText(prompt||(s.messageTime>0?s.message:C.objective(s)));
     if(s.map)status=lastInput==='touch'?'Map open. Tap Map to close.':controller?'Map open. Press View or click the game to close.':'Map open. Press M or click the game to close.';
     if(s.paused)status=started?'Paused. Choose Resume to continue.':loadedSave?'Saved checkpoint ready. Choose Continue.':'Choose Play to start the rover at Service Dock.';
     if(s.won)status='Relay restored. Press '+(lastInput==='touch'?'Use':controller?'B':'E')+' to keep exploring.';
