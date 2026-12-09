@@ -240,10 +240,10 @@
     if(metal&&b.h>30){r(b.x+2,b.y+4,2,b.h-8,'#759386');for(let y=b.y+8;y<b.y+b.h-5;y+=24){r(b.x+5,y,Math.min(7,b.w-6),3,'#b57c48');r(b.x+5,y+3,3,3,'#1c3135');}}
   }
   function rover(p,magnet,parked=false){
-    if(S)S.drawRover(ctx,p,{time:state.t,magnet,parked,recoil:parked?0:recoil,landing:parked?0:landing,charge:parked?0:(state.charge||0)/(C.chargeTime?C.chargeTime(state):.6)*.6});
+    if(S)S.drawRover(ctx,p,{time:state.t,magnet,parked,wheelTravel,recoil:parked?0:recoil,landing:parked?0:landing,charge:parked?0:(state.charge||0)/(C.chargeTime?C.chargeTime(state):.6)*.6});
     else {r(p.x,p.y+5,p.w,11,palette.ochre);r(p.x+4,p.y+1,15,8,palette.teal);}
   }
-  function pilot(p,vault){if(S)S.drawPilot(ctx,p,{time:state.t,vault,recoil});else r(p.x,p.y,p.w,p.h,palette.mint);}
+  function pilot(p,vault){if(S)S.drawPilot(ctx,p,{time:state.t,vault,recoil,strideTravel});else r(p.x,p.y,p.w,p.h,palette.mint);}
   // The Bellback carries a cracked bronze bell as a carapace. Cache the inked
   // shell once; legs, listening vanes and head move independently underneath.
   let bellShell;
@@ -476,14 +476,23 @@
     }
     if(e.sweep){
       const b=e.sweep,high=!!b.high,dir=high?1:-1;
-      const leading=dir>0?b.x+b.w-2:b.x+1;
-      const color=high?'#a0e6ec':'#f7b564';
-      r(b.x,b.y,b.w,b.h,'#723e55');r(b.x+2,b.y+2,b.w-4,b.h-4,color);
-      r(leading,b.y+1,2,b.h-2,'#fff3c8');
-      for(let i=0;i<3;i++){
-        const y=b.y+3+i*(b.h-6)/3;
-        r(dir>0?b.x-6-i:b.x+b.w,y,6+i,1,color);
+      const front=dir>0?b.x+b.w-1:b.x+1,mid=b.y+b.h/2;
+      const color=high?'#8cd8ea':'#ec9b52',bright=high?'#cef5f4':'#ffe2a0';
+      const phase=motionPreference?.matches?0:e.t*13;
+      // The advancing edge and both tails span the collision height. The
+      // open fork leaves the scene visible through this travelling discharge.
+      ctx.save();ctx.translate(front,mid);ctx.scale(dir,1);
+      for(const side of [-1,1]){
+        const edge=side*(b.h/2-1),kink=side*Math.sin(phase+side)*2;
+        ctx.strokeStyle=color;ctx.lineWidth=2;ctx.beginPath();
+        ctx.moveTo(0,0);ctx.lineTo(-3,edge*.55);ctx.lineTo(-8,edge*.65);
+        ctx.lineTo(-6,edge);ctx.lineTo(-13,edge*.84+kink);ctx.lineTo(-b.w+1,edge*.96);ctx.stroke();
+        line(0,0,-3,edge*.55,bright);line(-3,edge*.55,-8,edge*.65,bright);
+        line(-10,edge*.81,-14,edge*.34+kink,color);
       }
+      const tail=Math.sin(phase)*b.h*.16;
+      line(-2,0,-9,tail,color);line(-9,tail,-12,tail-2,color);line(-12,tail-2,-18,tail+1,color);
+      circle(-1,0,1.5,bright);ctx.restore();
     }
   }
   function stunSparks(actor,time){
@@ -506,8 +515,8 @@
     // Reflections stay inside that same interval as the electrical warning.
     ctx.save();
     ctx.beginPath();ctx.rect(left,y-5,right-left,12);ctx.clip();
-    r(left,y-3,right-left,8,'#123b49');
-    r(left,y+2,right-left,4,'#185364');
+    ctx.beginPath();ctx.ellipse((left+right)/2,y+1,(right-left)/2,5,0,0,Math.PI*2);
+    ctx.fillStyle='#174551';ctx.fill();ctx.clip();
     for(let i=0;i<13;i++){
       const x=left+(i*19)%(right-left),level=y+1+(i%3);
       const sway=Math.round(Math.sin(s.t*1.9+i)*2);
@@ -527,12 +536,22 @@
     if(pool.age<warning){
       const spread=pool.age/warning*Math.max(pool.x-left,right-pool.x);
       const edgeL=Math.max(left,pool.x-spread),edgeR=Math.min(right,pool.x+spread);
-      r(edgeL,y-2,Math.max(1,edgeR-edgeL),1,'#b3eee0');
-      for(const edge of [edgeL,edgeR]){r(edge-1,y-5,3,4,'#d4f0bd');r(edge,y-7,1,2,'#f4e4a1');}
+      for(const edge of [edgeL,edgeR]){
+        const sign=edge===edgeL?-1:1;
+        line(edge-sign*4,y-1,edge-sign*2,y-3,'#91d6c4');
+        line(edge-sign*2,y-3,edge,y-2,'#ceebc3');line(edge,y-2,edge+sign,y-5,'#e3e9b5');
+      }
     }else{
-      for(let x=left;x<right;x+=8){
-        const peak=y-3-(Math.floor((x-left)/8)%3)*2;
-        line(x,y-1,x+3,peak,'#eaf8b9');line(x+3,peak,x+7,y-1,'#9ce9dc');
+      const phase=motionPreference?.matches?0:pool.age*15;
+      let px=left,py=y-1;
+      for(let x=left+4;x<=right+3;x+=4){
+        const nx=Math.min(x,right),ny=y-2+Math.round(Math.sin(x*1.3+phase)*2);
+        line(px,py,nx,ny,'#c8f2d6');
+        if((x-left)%16===8){
+          const peak=ny-4-Math.round(2*Math.sin(x+phase));
+          line(nx,ny,nx-2,peak+2,'#9ce9dc');line(nx-2,peak+2,nx+1,peak,'#edf7c1');
+        }
+        px=nx;py=ny;
       }
     }
   }
@@ -817,8 +836,82 @@
       }
     }
   }
+  function freightCrane(s){
+    const car=C.freightHoist(s.t),x=Math.round(car.x),y=Math.round(car.y),cx=x+car.w/2;
+    // A twin-rope gantry above the open ground road. The trolley wheels roll along
+    // the fixed rail and the cable drum turns only as the sling changes height.
+    const rail=57;
+    r(77,rail-5,182,4,'#37484b');line(77,rail-6,258,rail-6,'#b6a786');
+    for(const hang of [79,138,197,254]){
+      line(hang,rail-6,hang,rail-20,'#695e50');
+      line(hang+2,rail-6,hang+15,rail-20,'#736d5b');
+    }
+    r(cx-14,rail+1,28,6,'#765f47');r(cx-10,rail+7,20,3,'#3b4345');
+    for(const off of [-9,9]){
+      circle(cx+off,rail-1,4,'#252f34');circle(cx+off,rail-1,3,'#ad9472');
+      const angle=car.x/3;
+      line(cx+off,rail-1,cx+off+Math.cos(angle)*2,rail-1+Math.sin(angle)*2,'#494645');
+      line(cx+off,rail+5,cx+off,y-16,'#333e42');
+      line(cx+off+1,rail+6,cx+off+1,y-16,'#c6b59a');
+      line(cx+off,y-16,off<0?x+3:x+car.w-4,y,'#b9a489');
+    }
+    const drum=cx-1;
+    circle(drum,rail+4,4,'#393b39');circle(drum,rail+4,3,'#a79778');
+    line(drum,rail+4,drum+Math.cos(y/4)*2,rail+4+Math.sin(y/4)*2,'#66503e');
+    r(x,y,car.w,car.h,'#2e3b3d');r(x,y,car.w,2,'#e1bd79');
+    for(let i=2;i<car.w-3;i+=8){r(x+i,y+2,4,2,'#ac8151');r(x+i+1,y+4,4,1,'#826548');}
+    for(const lamp of [x+2,x+car.w-5]){
+      r(lamp,y-2,3,2,car.stopped?'#a1dfb7':'#edad5d');
+    }
+    const panel=C.FREIGHT_SERVICE;
+    r(panel.x,panel.y,panel.w,panel.h,'#304649');r(panel.x,panel.y,panel.w,2,'#83aaa1');
+    r(panel.x+3,panel.y+5,8,3,'#1b2f36');r(panel.x+4,panel.y+6,6,1,'#9edbb5');
+    r(panel.x+6,panel.y+10,2,7,'#d5d9ac');r(panel.x+3,panel.y+12,8,3,'#d5d9ac');
+    line(panel.x+13,panel.y+8,panel.x+17,panel.y+12,'#969983');
+    line(panel.x+17,panel.y+12,panel.x+15,panel.y+18,'#969983');
+    text('HULL SERVICE [E]',301,panel.y-9,'#bad4ba',6);
+    crossingSign(s,304);
+  }
+  function viaductHeadworks(){
+    // Fixed to the viaduct masonry, so passing each brace measures the climb.
+    r(222,-169,162,262,'#1b2e34');
+    for(let y=-164;y<94;y+=27){
+      r(223,y,160,2,'#33484a');
+      const stagger=((y+164)/27)%2*21;
+      for(let x=230+stagger;x<382;x+=44){
+        r(x,y+2,1,24,'#15272f');r(x+1,y+3,1,22,'#35484a');
+        r(x+4,y+5,4,1,'#425253');
+      }
+    }
+    for(const x of [226,358]){
+      r(x,-164,6,260,'#394f51');line(x,-164,x,94,'#70807c');
+      for(let y=-143;y<91;y+=42){r(x-2,y,10,4,'#283f45');r(x-1,y,8,1,'#879081');}
+    }
+    for(let y=-142;y<86;y+=53){
+      line(233,y,274,y+40,'#46595a');line(234,y,275,y+40,'#586761');
+      r(246,y+32,13,5,'#132c32');r(247,y+33,9,1,'#ba9c63');
+    }
+    r(276,94,109,5,'#455b5d');
+  }
+  function spillwayDoor(s){
+    const other=s.room===29?22:29,pt=C.exitPoint(s.room,other);
+    const x=Math.round(pt.x),foot=Math.round(pt.y+16);
+    r(x-15,foot-31,30,31,'#162b32');r(x-14,foot-31,28,3,'#7d918d');
+    for(const dx of [-14,10]){
+      r(x+dx,foot-28,4,27,'#596e70');r(x+dx,foot-26,1,23,'#899d98');
+    }
+    r(x-10,foot-27,20,26,'#294248');line(x-8,foot-23,x+7,foot-9,'#4f6869');
+    r(x-9,foot-25,10,5,'#192d33');r(x-8,foot-24,8,2,'#81bbbe');
+    const open=C.passageOpen(s,s.room,other);
+    r(x+4,foot-12,3,3,open?'#bbddae':'#da9c77');
+    const label=s.room===22?'SLUICE [E]':'VIADUCT [E]';
+    r(x-23,foot-42,47,9,'#17323a');text(label,x-19,foot-41,'#b0ded9',6);
+  }
   function sideScene(s,blocks){
-    backdrop(s);for(const b of blocks)tile(b,s);
+    backdrop(s);
+    if(s.room===22)viaductHeadworks();
+    if(E)E.drawSupports(ctx,blocks,s);
+    for(const b of blocks)tile(b,s);
     if(s.room===0){
       // The backdrop supplies architecture; only real navigation markers are added.
       beacon(37,146,s.checkpoint===0);r(228,184,48,17,'#07121c');line(228,184,240,196,'#42606a');line(276,184,264,196,'#42606a');
@@ -897,9 +990,10 @@
     }
     if(s.room>=20&&s.room<=25)switchyard(s);
     if(s.room>=26&&s.room<=28)soundingRooms(s);
-    if(s.room===29)crossingSign(s,345);
+    if(s.room===22||s.room===29)spillwayDoor(s);
+    if(s.room===29)crossingSign(s,41);
     if(s.room===30)crossingSign(s,60);
-    if(s.room===31)crossingSign(s,281);
+    if(s.room===31)freightCrane(s);
     drawLiftStops(s);
   }
   const interiorFloors = new Map();
@@ -1449,6 +1543,7 @@
   function targetViewY(s){
     if(interior(s.room))return 0;
     let target=Math.max(-20,Math.min(40,(s.p.y-90)/72*40));
+    if(s.room===22)target=Math.min(target,Math.max(-212,s.p.y-85));
     if(s.room===5)target=Math.min(target,9);
     if(s.mode==='rover'){
       const muzzle=C.muzzle(s);
@@ -1492,8 +1587,8 @@
       if(heard&&music&&e.type==='arc-lock')music.duck(.44,.28);
       if(heard&&music&&e.type==='bell-lock')music.duck(.52,.22);
       if(e.type==='shot'||e.type==='charge-shot'){
-        const kick=e.type==='charge-shot' ? 0.15 : 0.08;
-        recoil=effect.pilot ? kick*0.55 : kick;
+        const charged=e.type==='charge-shot';
+        recoil=effect.pilot?(charged?.0825:.044):(charged?.175:.135);
       }
       if(e.type==='hurt')shake=.14;
       if((e.type==='charge-shot'&&!effect.pilot)||e.type==='bell-break')shake=Math.max(shake,.08);
@@ -1502,9 +1597,19 @@
     if(save)saveProgress();
   }
 
-  let contactDistance = 0;
+  let contactDistance=0,wheelTravel=0,strideTravel=0;
   function movementContact(s, previous, x0, y0, room) {
     const p=s.p, overhead=s.mode==='vault';
+    if(previous===p&&!s.won){
+      // The collision simulation wraps a room's local X at a scrolling seam.
+      // Transfers reposition a fresh actor and must not roll the tires on a lift.
+      const dx=p.x-x0+(room===s.room?0:(C.passage(room,s.room)?.dx||0)*C.W),dy=p.y-y0;
+      if(s.mode==='rover')wheelTravel+=p.climbing?-dy*p.wallSide:dx;
+      else if(overhead||p.grounded){
+        const along=overhead?dx*p.aimX+dy*p.aimY:dx*p.face;
+        strideTravel+=(along<0?-1:1)*Math.hypot(dx,dy);
+      }
+    }else if(s.mode!=='rover')strideTravel=0;
     if(s.won || room!==s.room || previous!==p ||
        (!overhead && !p.grounded && !p.climbing)) {
       contactDistance=0;

@@ -72,12 +72,71 @@ test('both long roads drive continuously through their new border rooms in each 
         const input = crossing.dx > 0 ? {right:true, fire:true} : {left:true, fire:true};
         driveUntil(state, s => s.room === to, s => {
           assert.equal(s.room, from);
+          if ((from === 29 || from === 8) && s.p.grounded && Math.abs(s.p.vx) < .01) {
+            return {...input, jumpPressed:true};
+          }
           return input;
         }, 500);
       }
     }
     assert.equal(state.deaths, 0);
   }
+});
+
+test('a stock rover can jump onto the inspection bridge, trolley decks and root arch from either end', () => {
+  for (const room of [14, 26, 29, 30]) {
+    for (const dir of [1, -1]) {
+      const state = core.createGame();
+      const move = dir > 0 ? {right:true} : {left:true};
+      core.enterRoom(state, room, dir > 0 ? 0 : core.W - core.ROVER_W, core.GROUND_Y);
+      core.step(state, {});
+      const decks = core.solids(state)
+        .filter(b => !b.ceiling && (b.structure === 'deck' || b.structure === 'root' || b === core.SOUNDING.track))
+        .sort((a,b) => dir * (a.x-b.x));
+      assert.equal(decks.length, room === 30 ? 4 : 3);
+      for (const deck of decks.slice(0,-1)) {
+        const onDeck = p => p.grounded && p.y+p.h === deck.y && p.x+p.w > deck.x && p.x < deck.x+deck.w;
+        driveUntil(state, s => onDeck(s.p), s => {
+          const gap = dir > 0 ? deck.x-(s.p.x+s.p.w) : s.p.x-(deck.x+deck.w);
+          return {...move, jumpPressed:s.p.grounded && gap >= 0 && gap < 18};
+        });
+        assert.equal(state.room, room);
+      }
+      assert.equal(state.deaths, 0);
+    }
+  }
+});
+
+test('the spillway can be driven underneath the bridge and climbed out of in both directions', () => {
+  for (const dir of [1, -1]) {
+    const state = core.createGame();
+    const move = dir > 0 ? {right:true} : {left:true};
+    core.enterRoom(state, 29, dir > 0 ? 0 : core.W-core.ROVER_W, core.GROUND_Y);
+    driveUntil(state, s => s.p.grounded && s.p.y+s.p.h > core.FLOOR, () => move);
+    driveUntil(state, s => s.p.vx === 0, () => move);
+    core.step(state, {...move, jumpPressed:true});
+    driveUntil(state, s => s.room !== 29, () => move);
+    assert.equal(state.room, dir > 0 ? 8 : 2);
+    assert.equal(state.deaths, 0);
+  }
+});
+
+test('the switchyard entrance lintel stops a jump and the open dispatch apron allows full height', () => {
+  function highestAt(x) {
+    const state = core.createGame();
+    core.enterRoom(state, 20, x, core.GROUND_Y);
+    core.step(state, {});
+    let apex = state.p.y;
+    for (let i = 0; i < 65; i++) {
+      core.step(state, {jumpPressed:i === 0});
+      apex = Math.min(apex, state.p.y);
+      assert.ok(!core.solids(state).some(b => core.overlap(state.p,b)));
+    }
+    assert.ok(state.p.grounded);
+    return apex;
+  }
+  assert.equal(highestAt(51), 143);
+  assert.ok(highestAt(235) < 132);
 });
 
 test('each open scrolling seam preserves airborne position, velocity and camera framing in both directions', () => {
@@ -113,7 +172,7 @@ test('each open scrolling seam preserves airborne position, velocity and camera 
   }
 });
 
-test('the opening dock drop keeps the rover under its shaft and secures the lower checkpoint', () => {
+test('the opening dock drop lines up, secures the checkpoint and allows the pilot to reach the pump hatch', () => {
   const state = core.createGame();
   let jumped = false;
   let takeoffX;
@@ -135,6 +194,25 @@ test('the opening dock drop keeps the rover under its shaft and secures the lowe
   assert.equal(restored.room, 1);
   assert.deepEqual(restored.visited, [0, 1]);
   assert.equal(restored.mode, 'rover');
+
+  // Continue the actual fall. Restoring the checkpoint or placing the rover
+  // on the hatch floor directly would skip the roof clearance at the shelf.
+  driveUntil(state, s => s.p.grounded, () => ({}));
+  assert.equal(state.p.y+state.p.h, 82);
+  driveUntil(state, s => s.p.grounded && s.p.y===core.GROUND_Y && s.p.x<143, s => ({
+    left:s.p.x>136, right:s.p.x<131
+  }));
+  core.step(state, {interactPressed:true});
+  assert.equal(state.mode, 'pilot');
+  core.step(state, {interactPressed:true});
+  assert.equal(state.room, 6);
+  assert.equal(state.mode, 'vault');
+  core.step(state, {interactPressed:true});
+  assert.equal(state.room, 1);
+  assert.equal(state.mode, 'pilot');
+  core.step(state, {interactPressed:true});
+  assert.equal(state.mode, 'rover');
+  assert.equal(state.deaths, 0);
 });
 
 test('the flooded and bell-wall routes stay shut to a stock rover, then open for their own upgrades', () => {
@@ -299,4 +377,36 @@ test('an earlier v2 checkpoint can resume the pump route without navigation or o
   driveUntil(state, s => s.room === 2, () => ({right:true, fire:true}));
   assert.ok(state.visited.includes(2));
   assert.ok(navigation.cameraFrame(core, state).rooms.some(layer => layer.room === 1));
+});
+
+test('the viaduct can be climbed from the track to the sluice and descended back to the track', () => {
+  const s=core.createGame();
+  s.flags.magnet=s.flags.drained=true;
+  core.enterRoom(s,22,69,core.GROUND_Y);
+  const door=core.exitPoint(22,29);
+  driveUntil(s, s=>s.p.grounded&&Math.abs(s.p.x+s.p.w/2-door.x)<6&&s.p.y<0, s=>({
+    right:s.p.x+s.p.w/2<door.x, up:true,
+    jumpPressed:s.p.grounded&&s.p.y>110&&s.p.x>89&&s.p.x<140
+  }),440);
+  const camera=navigation.cameraFrame(core,s);
+  assert.deepEqual(camera.rooms,[{room:22,x:0}]);
+  core.step(s,{interactPressed:true});
+  assert.equal(s.room,29);
+  core.step(s,{});
+  core.step(s,{interactPressed:true});
+  assert.equal(s.room,22);
+  assert.ok(s.p.y<0);
+  driveUntil(s,s=>s.p.grounded&&s.p.y===core.GROUND_Y,s=>({left:s.p.x>85}));
+  assert.equal(s.room,22);
+  assert.equal(s.deaths,0);
+});
+
+test('an idle rover travels with a conveyor and can drive against it', () => {
+  const s=core.createGame();
+  core.enterRoom(s,8,152,137-core.ROVER_H);
+  core.step(s,{});
+  const start=s.p.x;
+  for(let i=0;i<60;i++)core.step(s,{});
+  assert.ok(Math.abs(s.p.x-start-16)<.1);
+  driveUntil(s,s=>s.p.x<start,()=>({left:true}));
 });

@@ -19,7 +19,7 @@ function fire(mode,charged,upgraded=false){
   return {state,shot};
 }
 
-test('side-view and overhead sidearms stay weaker than the rover cannon at every upgrade level',()=>{
+test('the pilot sidearm cycles faster and hits more lightly than the rover cannon',()=>{
   for(const upgraded of [false,true]){
     for(const charged of [false,true]){
       const cannon=fire('rover',charged,upgraded);
@@ -30,10 +30,41 @@ test('side-view and overhead sidearms stay weaker than the rover cannon at every
         assert.equal(pistol.shot.damage,charged?2:1);
         assert.equal(pistol.shot.shockwave,false);
         assert.ok(pistol.shot.w<cannon.shot.w && pistol.shot.h<cannon.shot.h);
-        if(!charged)assert.ok(pistol.state.shootCooldown>cannon.state.shootCooldown);
+        if(!charged)assert.ok(pistol.state.shootCooldown<cannon.state.shootCooldown);
       }
     }
   }
+});
+
+test('held and rapidly tapped cannon fire respect the reload and sustained damage budget',()=>{
+  for(const cooling of [false,true]){
+    for(const tapped of [false,true]){
+      const state=core.createGame();
+      core.enterRoom(state,28,180,core.GROUND_Y);
+      state.flags.cooling=cooling;
+      const target={kind:'target',x:260,y:143,w:20,h:36,hp:1000,t:0};
+      state.enemies=[target];
+      let shots=0;
+      for(let frame=0;frame<600;frame++){
+        core.step(state,{fire:!tapped||frame%2===0});
+        shots+=state.events.filter(e=>e.type==='shot').length;
+      }
+      // Allow rounds still in flight at the end of the ten-second sample to land.
+      for(let frame=0;frame<60;frame++)core.step(state,{});
+      assert.equal(shots,cooling?30:25);
+      assert.equal(1000-target.hp,shots*2);
+    }
+  }
+});
+
+test('the reloading cannon can still record a three-shot phrase on the Dock receiver',()=>{
+  const state=core.createGame();
+  state.flags.magnet=state.flags.drained=true;
+  for(let frame=0;frame<360;frame++){
+    core.step(state,{fire:frame===0||frame===26||frame===62});
+  }
+  assert.equal(state.flags.dockAnswered,true);
+  assert.deepEqual(state.signalRhythm,[0,.433,1.033]);
 });
 
 test('real hits use launch damage and preserve the shooter through a boarding change',()=>{

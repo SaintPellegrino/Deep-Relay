@@ -20,6 +20,12 @@
       const shaftEdge = core.exitPoint(0, 1).x + core.ROVER_W / 2 + 4;
       offset = (center - shaftEdge) * width / (1.5 * width - shaftEdge);
     }
+    // The Viaduct track continues horizontally below its spillway. Follow
+    // the pier into its own chamber as the player climbs above that track.
+    if (state.room === 22 && state.p.y < 64) {
+      const climb = Math.min(1,(64-state.p.y)/72);
+      offset += (index * width - offset) * climb * climb * (3-2*climb);
+    }
     const left = halfPixel(Math.max(0, Math.min((strip.length - 1) * width, offset)));
     const first = Math.floor(left / width);
     const rooms = [{room:strip[first], x:first * width - left}];

@@ -6,7 +6,7 @@
   'use strict';
   const W=384, H=216, FLOOR=184, VERSION=2, ROVER_W=36, ROVER_H=22, GROUND_Y=FLOOR-ROVER_H, ROVER_MUZZLE_X=26, ROVER_MUZZLE_HEIGHT=16;
   const SIDEARM={standard:{w:3,h:2,damage:1},charged:{w:5,h:4,damage:2},cycle:.23};
-  const CANNON={standard:{w:4,h:4,damage:2},charged:{w:8,h:6,damage:3},cycle:.18};
+  const CANNON={standard:{w:4,h:4,damage:2},charged:{w:8,h:6,damage:3},cycle:.4,cooledCycle:.32};
   const NAMES=[
     'SERVICE DOCK','FLOODED APPROACH','DRAIN CHANNEL','MAGNETIC RISE','UPPER GANTRY','RELAY CROWN',
     'SERVICE ACCESS','PUMP CONTROL','CONVEYOR GALLERY','RUSTLUNG DEPOT','COIL CHAMBER',
@@ -59,7 +59,8 @@
     link(9,10,'hatch','hatch',0,1,s=>s.flags.depotClear), link(11,12,'magnet','ledge',1,0,magnetReady),
     link(4,14,'gate','lift',0,-1,magnetReady), link(16,17,'magnet','ledge',1,0,magnetReady),
     link(19,12,'relay','lift',0,1,s=>s.flags.canopyRelay), link(2,20,'yard','lift',0,1,magnetReady),
-    link(20,21,'hatch','hatch',0,1), link(25,31,'yard-power','lift',0,-1,s=>s.flags.yardPower)
+    link(20,21,'hatch','hatch',0,1), link(25,31,'yard-power','lift',0,-1,s=>s.flags.yardPower),
+    link(29,22,'spillway','gate',0,1,magnetReady)
   ];
   const westRoom=[],eastRoom=[],passages=new Map();
   for(const strip of ROUTE_STRIPS)for(let i=1;i<strip.length;i++){
@@ -80,6 +81,12 @@
   }
   const isInterior=room=>WORLD_ROOMS[room]?.interiorOf!==undefined;
   const HATCH={x:166,y:160,w:24,h:24};
+  // Both mouths of the spillway sit on a landing. Between them the rover
+  // crosses the bulkhead; below it the Viaduct's maintenance rail is playable.
+  const SPILLWAY={
+    29:{x:312,y:151,w:26,h:33},
+    22:{x:313,y:-100,w:26,h:33}
+  };
   const APPROACH_PUDDLE={left:226,right:318,warning:0.45,afterglow:0.25};
   const CONSOLE={x:318,y:58,w:20,h:24};
   const DOOR={x:24,y:156,w:24,h:28};
@@ -90,6 +97,28 @@
   const DRAIN_LIFT={x:286,y:158,w:26,h:26};
   const RISE_LIFT={x:82,y:158,w:26,h:26};
   const DEPOT_HATCH={x:318,y:160,w:24,h:24};
+  const FREIGHT_DOCK={x:286,y:96,w:92,h:9,structure:'deck'};
+  const FREIGHT_SERVICE={x:333,y:FREIGHT_DOCK.y-21,w:14,h:21};
+  // The sling lifts clear of the loading bay before the trolley rolls along its rail.
+  function freightHoist(time){
+    const dwell=1.6,lift=1.7,roll=2.6,halfCycle=dwell+lift+roll;
+    const t=time%(2*halfCycle);
+    const travel=t<halfCycle?Math.max(0,t-dwell):Math.min(lift+roll,2*halfCycle-t);
+    function ease(value){const f=Math.max(0,Math.min(1,value));return f*f*(3-2*f);}
+    const x=48+(FREIGHT_DOCK.x-76-48)*ease((travel-lift)/roll);
+    const y=154+(FREIGHT_DOCK.y-154)*ease(travel/lift);
+    return {x,y,w:76,h:6,stopped:travel===0||travel===lift+roll};
+  }
+  function onFreightDeck(body,deck){
+    return body&&Math.abs(body.y+body.h-deck.y)<0.001&&body.x+body.w>deck.x&&body.x<deck.x+deck.w;
+  }
+  function carryFreight(s,previous,current){
+    for(const body of [s.p,s.parked]){
+      if(!onFreightDeck(body,previous)||onFreightDeck(body,FREIGHT_DOCK))continue;
+      body.x+=current.x-previous.x;
+      body.y+=current.y-previous.y;
+    }
+  }
   const COIL_NODES=[{id:'west',x:68,y:142,w:18,h:18},{id:'north',x:170,y:58,w:18,h:18},{id:'east',x:300,y:142,w:18,h:18}];
   const COIL_CONSOLE={x:184,y:104,w:24,h:24};
   // One cable lights at a time. The quiet gap separates the end from the next cycle.
@@ -207,6 +236,7 @@
     if(room===15)list=[{id:'lantern-turret',kind:'ceiling-turret',visualKind:'turret',mount:'ceiling',x:174,y:78,w:22,h:18,hp:3,t:0,phase:'idle',fireTell:false}];
     if(room===18)list=[{id:'thornwatch-left-turret',kind:'ceiling-turret',visualKind:'turret',mount:'ceiling',x:138,y:78,w:22,h:18,hp:3,t:0,phase:'idle',fireTell:false},{id:'thornwatch-right-turret',kind:'ceiling-turret',visualKind:'turret',mount:'ceiling',x:278,y:96,w:22,h:18,hp:3,t:0,phase:'idle',fireTell:false},{id:'thornwatch-beetle',kind:'beetle',x:86,y:166,w:16,h:18,hp:2,vx:16,min:76,max:106,t:0}];
     if(room===22)list=[{id:'viaduct-beetle',kind:'beetle',x:223,y:166,w:16,h:18,hp:3,vx:33,min:170,max:306,t:0}];
+    if(room===29)list=[{id:'sluice-beetle',kind:'beetle',x:192,y:182,w:16,h:18,hp:2,vx:-29,min:141,max:237,t:0}];
     if(room===24)list=[{id:'counterweight-skimmer',kind:'skimmer',x:288,y:97,baseX:288,baseY:97,w:24,h:14,hp:4,t:0,phase:'float'}];
     if(room===26||room===27&&!s.flags.bellWall){
       const elevated=room===26,feet=elevated?SOUNDING.track.y:FLOOR;
@@ -223,14 +253,68 @@
     s.signalRhythm=DEFAULT_SIGNAL_RHYTHM.slice();s.receiver=newReceiver();s.puddle=null;
     s.enemies=roomEnemies(0,s);return s;
   }
+  // The rover clears about 33 pixels vertically. The transfer line and dry
+  // walkways climb in shorter rises, and leave space to jump onto either end.
+  function structure(kind,x,y,w,h){
+    return {structure:kind,x,y,w,h};
+  }
+  function roof(x,w,underside,kind='roof'){
+    return {...structure(kind,x,-24,w,underside+24),ceiling:true};
+  }
+  const transferLine=[
+    structure('belt',75,161,65,23), structure('belt',140,137,100,47),
+    structure('belt',240,161,70,23)
+  ];
+  const builtTerrain={
+    // The covered loading bay ends before the crate, the drop and the open crane.
+    0:[roof(0,74,106),roof(74,33,88),roof(107,35,65)],
+    // A 22-pixel rover on the catch deck (y82) needs headroom at both
+    // lips until its rear wheels have cleared the deck and it can drop.
+    1:[roof(0,106,102),roof(106,52,86),roof(158,40,50),
+      roof(302,40,50),roof(342,42,86)],
+    2:[roof(0,54,86),roof(54,35,62)],
+    8:[roof(0,62,105),roof(62,52,83),roof(114,30,59),
+      ...transferLine,roof(312,36,59),roof(348,36,86)],
+    // The root arch shelters the low trail. A jump from the exposed root
+    // shoulder also reaches the crown of the arch, above the beetle patrol.
+    14:[roof(0,56,66,'root'),structure('root',95,160,46,24),
+      structure('root',181,135,85,11),structure('root',286,155,44,6)],
+    // Turret mounts meet the overhead boughs and leave their firing lanes open.
+    15:[roof(34,57,49,'root'),roof(91,63,62,'root'),roof(154,62,78,'root')],
+    18:[roof(50,68,57,'root'),roof(118,62,78,'root'),roof(180,78,49,'root'),
+      roof(258,62,96,'root'),roof(320,39,66,'root'),structure('root',208,160,32,24)],
+    20:[roof(0,41,97),roof(41,66,143),roof(107,36,99),roof(143,46,69)],
+    24:[roof(0,72,77),roof(72,48,58),roof(270,50,58),roof(320,64,77)],
+    26:[structure('deck',48,153,48,6),structure('deck',293,153,50,6)],
+    27:[roof(0,76,75),roof(76,52,60),roof(282,46,70),roof(328,56,94)],
+    28:[roof(0,111,91),roof(111,44,81),roof(155,42,56)],
+    // Sluice inspection bridge. Going down into the spillway is safe; the
+    // retaining walls at both ends are low enough to jump out from a standstill.
+    29:[roof(0,42,88),roof(42,43,65),structure('deck',39,154,62,6),
+      structure('deck',119,129,145,10),structure('deck',282,154,55,6)],
+    // The trolley's swinging bell occupies the break in the upper gallery.
+    // Miss the jump and land in the loading aisle, which also leads to the Cut.
+    30:[roof(0,67,98),roof(67,42,76),roof(262,48,65),roof(310,74,106),
+      structure('deck',41,154,49,6),structure('deck',105,129,38,12),
+      structure('deck',193,129,87,12),structure('deck',296,154,42,6)]
+  };
+  function roomFloor(room){
+    if(room===0)return [{x:0,y:FLOOR,w:228,h:32},{x:276,y:FLOOR,w:108,h:32}];
+    if(room===29)return [
+      structure('bank',0,FLOOR,104,40),structure('bank',104,200,178,24),structure('bank',282,FLOOR,102,40)
+    ];
+    const gap=room===12?CONDENSER_GAP:room===17?CANOPY_GAP:room===24?YARD.gap:null;
+    if(gap)return [{x:0,y:FLOOR,w:gap.x,h:32},{x:gap.x+gap.w,y:FLOOR,w:W-gap.x-gap.w,h:32}];
+    return [{x:0,y:FLOOR,w:W,h:32}];
+  }
   function solids(s){
     if(isInterior(s.room)){
       const walls=[{x:0,y:24,w:384,h:16},{x:0,y:200,w:384,h:16},{x:0,y:24,w:16,h:192},{x:368,y:24,w:16,h:192}];
       if(s.room===21)return walls.concat(YARD.cabinets);
       return s.room===6?walls.concat(VAULT_WALLS):walls;
     }
-    const gap=s.room===12?CONDENSER_GAP:s.room===17?CANOPY_GAP:s.room===24?YARD.gap:null;
-    const blocks=s.room===0?[{x:0,y:FLOOR,w:228,h:32},{x:276,y:FLOOR,w:108,h:32}]:gap?[{x:0,y:FLOOR,w:gap.x,h:32},{x:gap.x+gap.w,y:FLOOR,w:W-gap.x-gap.w,h:32}]:[{x:0,y:FLOOR,w:384,h:32}];
+    const blocks=roomFloor(s.room);
+    if(builtTerrain[s.room])blocks.push(...builtTerrain[s.room]);
     if(s.room===0)blocks.push({x:136,y:160,w:48,h:24},{x:320,y:56,w:16,h:128,metal:true},{x:336,y:56,w:48,h:12,metal:true});
     if(s.room===1){
       blocks.push({x:212,y:82,w:80,h:7,metal:true});
@@ -240,22 +324,21 @@
     if(s.room===3)blocks.push({x:216,y:104,w:16,h:80,metal:true},{x:232,y:104,w:152,h:12,metal:true});
     if(s.room===4)blocks.push({x:184,y:96,w:16,h:88,metal:true},{x:200,y:96,w:184,h:12,metal:true});
     if(s.room===5)blocks.push({x:112,y:112,w:16,h:72,metal:true},{x:128,y:112,w:112,h:10,metal:true});
-    if(s.room===8)blocks.push({x:120,y:146,w:48,h:10},{x:248,y:122,w:56,h:10});
     if(s.room===11)blocks.push({x:144,y:112,w:16,h:72,metal:true},{x:160,y:112,w:224,h:12,metal:true});
-    if(s.room===14)blocks.push({x:168,y:160,w:44,h:24});
-    if(s.room===15){blocks.push({x:154,y:66,w:62,h:12,metal:true});if(!s.defeated.includes('lantern-turret'))blocks.push({x:336,y:96,w:16,h:88});}
+    if(s.room===15&&!s.defeated.includes('lantern-turret'))blocks.push({x:336,y:96,w:16,h:88});
     if(s.room===16)blocks.push({x:156,y:108,w:16,h:76,metal:true},{x:172,y:108,w:212,h:12,metal:true});
-    if(s.room===18){blocks.push({x:118,y:66,w:62,h:12,metal:true},{x:258,y:84,w:62,h:12,metal:true},{x:208,y:160,w:32,h:24});if(CANOPY_RELAY_REQUIRED.slice(1).some(id=>!s.defeated.includes(id)))blocks.push({x:336,y:96,w:16,h:88});}
+    if(s.room===18&&CANOPY_RELAY_REQUIRED.slice(1).some(id=>!s.defeated.includes(id)))blocks.push({x:336,y:96,w:16,h:88});
     if(s.room===19&&!s.flags.canopyRelay)blocks.push({x:356,y:96,w:16,h:88});
-    if(s.room===22)blocks.push({x:148,y:102,w:16,h:54,metal:true},{x:164,y:102,w:146,h:10,metal:true});
+    if(s.room===22)blocks.push(
+      {x:148,y:102,w:16,h:54,metal:true},{x:164,y:102,w:146,h:10,structure:'deck'},
+      {x:276,y:-67,w:16,h:169,metal:true},{x:292,y:-67,w:73,h:10,structure:'deck'},
+      {x:365,y:-162,w:19,h:144,structure:'bank'},
+      {x:244,y:-163,w:140,h:16,structure:'roof',ceiling:true}
+    );
     if(s.room===23&&!s.flags.yardCoupler)blocks.push({x:342,y:92,w:16,h:92});
     if(s.room===25&&!s.flags.yardPower)blocks.push({x:350,y:92,w:16,h:92});
     if(s.room===26)blocks.push(SOUNDING.track);
-    // The main road stays at grade. These short service decks offer a second line
-    // over the water outlet, bell trolley and freight bay without blocking a return.
-    if(s.room===29)blocks.push({x:58,y:142,w:44,h:7},{x:129,y:118,w:103,h:8},{x:252,y:136,w:58,h:7});
-    if(s.room===30)blocks.push({x:94,y:138,w:61,h:7},{x:173,y:116,w:80,h:8,metal:true});
-    if(s.room===31)blocks.push({x:49,y:137,w:66,h:9,metal:true},{x:258,y:133,w:76,h:8});
+    if(s.room===31)blocks.push(FREIGHT_DOCK);
     if(s.room===27&&!s.flags.bellWall)blocks.push(SOUNDING.wall);
     if(s.room===28)blocks.push(SOUNDING.abutment);
     return blocks;
@@ -325,7 +408,7 @@
     if(room===5&&!s.flags.boss)say(s,'The Crown answers. Climb the striped steel. Watch the overhead relay.',7);
     if(room===6)say(s,s.flags.accessClear?'Service passage clear. Upper-right door leads to Pump Control.':'Face a target. Hold Fire to strafe. Clear the room to open the upper-right door.',8);
     if(room===7)say(s,'Pump Control. Use the upper-right console [E].',6);
-    if(room===8)say(s,'Follow the conveyor east to the depot, or west along the water main to Sluice Mouth.',7);
+    if(room===8)say(s,'The transfer belts run east to the depot. Jump from the feeder to the raised center belt.',7);
     if(room===9)say(s,s.flags.depotClear?'Depot secure. Cyan hatch leads to the Coil Chamber [E].':'The ram locks its direction. Jump past it, then turn on the exposed rear.',7);
     if(room===10){
       s.coilTraceStartedAt=s.t;s.coilFaultUntil=0;
@@ -342,16 +425,16 @@
     if(room===19)say(s,s.flags.canopyRelay?'The east lift descends to Condenser Bridge.':'Signal Orchard. Use the relay [E] after silencing the Lantern and Thornwatch interlocks.',8);
     if(room===20){activateBeacon(s,20);say(s,s.flags.repeater?'Dispatch closed your ticket. Shunt Viaduct is right.':'Dispatch left a repeater in the booth. Park by the hatch and enter on foot [E].',7);}
     if(room===21)say(s,s.flags.repeater?'Repeater fitted. Lower-left hatch returns to your rover.':'A handset is blinking on the northeast rack. Take it [E].',7);
-    if(room===22)say(s,'Patrol under the viaduct. Jump onto the striped column and hold UP to take the high road.',7);
+    if(room===22)say(s,from===29?'The yard is below. Drop off the service deck, or use the bulkhead to return.':'Kiln track ahead. Jump to the striped viaduct pier and climb to the spillway above.',7);
     if(room===23)say(s,s.flags.yardCoupler?'Coupler blown. The right shutter is open.':s.flags.repeater?'Plant the repeater [Q] under the striped coupler. Drive clear before the clamp fires.':'The clamp listens for a repeater. Check the Dispatch Booth two rooms west.',8);
     if(room===24){activateBeacon(s,24);say(s,'Counterweight span is out. Drop a decoy to draw the skimmer, then jump the gap.',7);}
     if(room===25)say(s,s.flags.yardPower?'East lift online. Freight Landing is one level up.':'Power came back with the coupler. Throw the exchange lever [E].',7);
     if(room===26){activateBeacon(s,26);say(s,'A bellback sleeps on the rail. Fire beneath it and watch which way it runs. The foundry lies west.',8);}
     if(room===27)say(s,s.flags.bellWall?'The breach opens west into Sounding Well.':'Shoot the bronze gong west of the sleeping bellback.',7);
     if(room===28)say(s,s.flags.echoLens?'Follow the bell line east to return to the dock.':'A survey lens hangs in the well. Fit it to the rover [E].',7);
-    if(room===29)say(s,'The water main runs through this sluice. West for the pumps, east for the conveyor.',6);
-    if(room===30)say(s,'Follow the arcades west to Listening Cut. Service Dock lies east.',6);
-    if(room===31)say(s,'The freight platform overlooks the switchyard. Depot to the west, Mossworks to the east.',7);
+    if(room===29)say(s,'Pumpworks west, conveyor east. The bulkhead on the east bank opens above the Shunt Viaduct.',7);
+    if(room===30)say(s,'The trolley gallery breaks at the bell. The loading aisle runs underneath. Listening Cut is west.',7);
+    if(room===31)say(s,'Jump onto the sling at the west loading bay. It carries freight to the repair balcony.',7);
     return s;
   }
   function leaveVault(s){
@@ -466,12 +549,30 @@
       }
       if(s.parked&&near(p,s.parked,46)){
         const parked=s.parked;s.parked=null;s.mode='rover';s.p=actor('rover',parked.x,parked.y);
+        s.p.face=s.p.aimX=parked.face||1;
         s.events.push({type:'board'});say(s,s.room===1&&s.flags.drained?'Rover online. Follow the channel right to the lift junction.':'Rover online.');
       }
       return;
     }
     if(!p.grounded){say(s,'Park on solid ground before exiting.');return;}
+    const spillDoor=SPILLWAY[s.room];
+    if(spillDoor&&near(p,spillDoor,26)){
+      const to=s.room===29?22:29;
+      if(!passageOpen(s,s.room,to)){say(s,'The spillway opens when the pumps drain.');return;}
+      const landing=SPILLWAY[to];
+      enterRoom(s,to,landing.x+(landing.w-ROVER_W)/2,landing.y+landing.h-ROVER_H);
+      return;
+    }
     if(boardLift(s))return;
+    if(s.room===31&&near(p,FREIGHT_SERVICE,28)){
+      const missing=maxHealth(s)-s.hp.rover;
+      if(missing){
+        s.hp.rover=maxHealth(s);
+        s.events.push({type:'repair',x:FREIGHT_SERVICE.x,y:FREIGHT_SERVICE.y,amount:missing});
+      }
+      say(s,missing?'Freight service complete. Hull repaired.':'Hull at full integrity.',4);
+      return;
+    }
     if(s.room===27&&near(p,SOUNDING.bell,34)){ringBell(s);return;}
     if(s.room===28&&near(p,SOUNDING.lens,32)){
       if(!s.flags.echoLens&&s.flags.bellWall){
@@ -503,7 +604,7 @@
       else say(s,'Cooling Jacket online. Return left across the broken span.');
       return;
     }
-    const parked={x:p.x,y:p.y,w:p.w,h:p.h};
+    const parked={x:p.x,y:p.y,w:p.w,h:p.h,face:p.face};
     if(s.room===0&&s.flags.drained&&p.x>=276&&p.x+p.w<=320&&p.y===GROUND_Y){
       s.parked=parked;s.mode='pilot';s.p=actor('pilot',304,FLOOR-16);
       s.events.push({type:'board'});say(s,s.flags.dockAnswered?'The grate is just wide enough. Enter on foot [E].':'The grate is quiet. Try your rover cannon.',5);
@@ -560,7 +661,7 @@
     const x=origin.x-w/2,y=origin.y-h/2;
     s.shots.push({x,y,w,h,vx:dx*speed,vy:dy*speed,life:1.7,enemy:false,pilot,charged,damage,shockwave});
     const cooled=!pilot&&s.flags.cooling;
-    s.shootCooldown=charged?(cooled ? 0.32 : 0.42):(cooled ? 0.14 : weapon.cycle);
+    s.shootCooldown=charged?(cooled ? 0.32 : 0.42):(cooled ? CANNON.cooledCycle : weapon.cycle);
     s.events.push({type:charged?'charge-shot':'shot',x:origin.x,y:origin.y,dx,dy,pilot});
   }
   function enemyShot(s,e,dx,dy,speed=90,conductive=false){
@@ -762,7 +863,11 @@
       }
     }else if(cycle<3.05){
       e.x+=(e.targetX-e.x)*Math.min(1,dt*4);
-      e.y=Math.min(FLOOR-e.h,e.y+125*dt);
+      let surface=FLOOR;
+      if(room===8){
+        for(const bed of transferLine)if(e.x+e.w>bed.x&&e.x<bed.x+bed.w)surface=Math.min(surface,bed.y);
+      }
+      e.y=Math.min(surface-e.h,e.y+125*dt);
     }else e.y=Math.max(e.baseY,e.y-145*dt);
   }
   function updateNearbyPatrols(s,dt){
@@ -904,7 +1009,8 @@
     }
     // Upward aiming can put a real muzzle above the original fixed HUD line.
     // Retain that shot through the camera's upper margin, then cull it off-world.
-    s.enemies=s.enemies.filter(e=>e.hp>0);s.shots=s.shots.filter(q=>q.life>0&&q.x>-20&&q.x<404&&q.y>-96&&q.y<216);
+    const upperBound=s.room===22?-200:-96;
+    s.enemies=s.enemies.filter(e=>e.hp>0);s.shots=s.shots.filter(q=>q.life>0&&q.x>-20&&q.x<404&&q.y>upperBound&&q.y<216);
     if(s.room===6&&!s.flags.accessClear&&s.enemies.length===0){s.flags.accessClear=true;s.events.push({type:'upgrade'});say(s,'Service Access clear. Upper-right door [E] leads to Pump Control.',7);}
   }
   function advanceShot(shot,dt){
@@ -1043,7 +1149,8 @@
       return s;
     }
     if(s.paused||s.map)return s;
-    s.t+=dt;s.messageTime=Math.max(0,s.messageTime-dt);s.shootCooldown=Math.max(0,s.shootCooldown-dt);
+    s.t+=dt;s.messageTime=Math.max(0,s.messageTime-dt);
+    s.shootCooldown=s.shootCooldown<=dt+1e-9?0:s.shootCooldown-dt;
     s.bellFlash=Math.max(0,s.bellFlash-dt);
     updateReceiver(s,dt);
     const p=s.p;p.inv=Math.max(0,p.inv-dt);
@@ -1057,13 +1164,23 @@
       }
       shift(s,'x',p.vx*dt,solids(s));shift(s,'y',p.vy*dt,solids(s));
     }else{
+      let hoist,previousHoist;
+      if(s.room===31){
+        previousHoist=freightHoist(s.t-dt);
+        hoist=freightHoist(s.t);
+        carryFreight(s,previousHoist,hoist);
+      }
+      const feetBeforeMove=p.y+p.h;
       if(dx)p.face=dx;
       if(s.mode==='rover'){p.aimX=input.up?0:p.face;p.aimY=input.up?-1:0;}
       const speed=s.mode==='rover'?105:69,accel=s.mode==='rover'?650:900,target=dx*speed;
       p.kickTime=Math.max(0,(p.kickTime||0)-dt);
       if(p.kickTime===0)p.vx+=Math.max(-accel*dt,Math.min(accel*dt,target-p.vx));
       p.coyote=p.grounded?0.09:Math.max(0,p.coyote-dt);p.jumpBuffer=input.jumpPressed?0.11:Math.max(0,p.jumpBuffer-dt);
-      const wall=solids(s).find(b=>b.metal&&b.h>50&&p.y+p.h>b.y&&p.y<b.y+b.h&&(Math.abs(p.x+p.w-b.x)<4||Math.abs(p.x-b.x-b.w)<4));
+      const terrain=solids(s);
+      const wall=terrain.find(b=>b.metal&&b.h>50&&p.y+p.h>b.y&&p.y<b.y+b.h&&(Math.abs(p.x+p.w-b.x)<4||Math.abs(p.x-b.x-b.w)<4));
+      const onBelt=s.room===8&&p.grounded&&transferLine.some(b=>
+        Math.abs(feetBeforeMove-b.y)<.01&&p.x+p.w>b.x&&p.x<b.x+b.w);
       const wasClimbing=p.climbing;
       p.climbing=s.mode==='rover'&&s.flags.magnet&&!!input.up&&!!wall&&p.kickTime===0;
       p.wallSide=wall?(wall.x+wall.w/2>p.x+p.w/2?1:-1):0;
@@ -1076,7 +1193,15 @@
         p.vy=-245;p.jumpBuffer=0;p.coyote=0;p.grounded=false;s.events.push({type:'jump',x:p.x+p.w/2,y:p.y+p.h});
       }
       p.vy=p.climbing?-78:Math.min(360,p.vy+850*dt);
-      p.grounded=false;shift(s,'x',p.vx*dt,solids(s));shift(s,'y',p.vy*dt,solids(s));
+      p.grounded=false;
+      shift(s,'x',(p.vx+(onBelt&&p.vy>=0?16:0))*dt,terrain);
+      shift(s,'y',p.vy*dt,terrain);
+      // The open sling can be boarded from below. Catch descending wheels or boots,
+      // including when the hoist rises to meet an actor already in the air.
+      if(hoist&&p.vy>=0&&p.x+p.w>hoist.x&&p.x<hoist.x+hoist.w&&
+          feetBeforeMove<=Math.max(hoist.y,previousHoist.y)+0.001&&p.y+p.h>=hoist.y){
+        p.y=hoist.y-p.h;p.vy=0;p.grounded=true;
+      }
       if(sideTransitions(s,dx))return s;
       if(s.mode==='rover'&&BEACONS[s.room]&&near(p,BEACONS[s.room],35))activateBeacon(s,s.room);
       if(s.mode==='rover'&&s.room===2&&!s.flags.chassis&&overlap(p,CHASSIS)){
@@ -1124,14 +1249,15 @@
     if(s.room===27)return s.flags.bellWall?'Follow the breach into Sounding Well':'Ring the bronze gong. A bellback runs past the sound';
     if(s.room===28)return s.flags.echoLens?'Follow the bell line east to Service Dock':'Fit the Echo Lens at the well [E]';
     if(s.room===20)return s.flags.repeater?'Take the right track to Shunt Viaduct':'Park beside the Dispatch hatch and enter on foot [E]';
-    if(s.room===22)return 'Patrol below, magnetic viaduct above. Arc Kiln right';
+    if(SPILLWAY[s.room]&&near(s.p,SPILLWAY[s.room],26))return s.room===22?'Upper bulkhead [E] to Sluice Mouth':'Spillway bulkhead [E] to Shunt Viaduct';
+    if(s.room===22)return 'Arc Kiln east along the track. Climb the magnetic pier to the sluice above';
     if(s.room===23)return s.flags.yardCoupler?'Coupler blown. Take the right shutter':s.flags.repeater?'Drop repeater [Q] under the striped coupler, then drive clear':'Recover the repeater from Dispatch Booth to the west';
     if(s.room===24)return 'Draw the skimmer with [Q] and jump the broken span';
     if(s.room===25)return s.flags.yardPower?'Take the east lift up to Freight Landing':'Throw the Night Exchange lever [E]';
-    if(s.room===29)return 'Drain junction west / Conveyor Gallery east';
+    if(s.room===29)return 'Cross the inspection bridge or take the lower basin. The east bank has a bulkhead to the yard';
     if(s.room===8)return 'Sluice Mouth west / Rustlung Depot east';
     if(s.room===9)return s.flags.depotClear?'Coil Chamber through the cyan hatch [E]. Freight Landing east':'Pass through to Freight Landing, or silence the Crusher to open the pilot hatch';
-    if(s.room===31)return 'Depot west / Mossworks east / Night Exchange below';
+    if(s.room===31)return near(s.p,FREIGHT_SERVICE,28)?'Hull service [E]':'Freight sling above / Night Exchange below / Mossworks east';
     if(s.room===11)return 'Freight Landing west. Climb striped steel [UP] for the condenser ledge';
     if(s.room===12)return 'Orchard lift on the west bank. Coolant Heart across the gap [SPACE]';
     if(s.room===13)return s.flags.cooling?'Cooling Jacket fitted. Return left across the broken span':s.flags.wardenClear?'Install Cooling Jacket at the right console [E]':'Silence the Condenser Warden; read low and high volley tells';
@@ -1154,6 +1280,7 @@
   // Most linked rooms meet at the east and west edges. Special mounts use the
   // actual door, gap or high ledge instead. Gravity drops have no return door.
   const echoDoors={
+    '29:22':SPILLWAY[29],'22:29':SPILLWAY[22],
     '0:1':{x:252,y:179},'2:3':DRAIN_LIFT,'3:2':RISE_LIFT,'0:3':{x:365,y:51},
     '1:6':HATCH,'6:1':DOOR,'6:7':INNER_DOOR,'7:6':DOOR,
     '9:10':DEPOT_HATCH,'10:9':DOOR,
@@ -1213,13 +1340,13 @@
     s.checkpoint=data.checkpoint;
     s.visited=Array.isArray(data.visited)?[...new Set(data.visited.filter(n=>Number.isInteger(n)&&n>=0&&n<ROOM_COUNT))]:[0];
     if(!s.visited.includes(0))s.visited.unshift(0);
-    const enemyIds=['dock-beetle','approach-beetle','approach-jelly','gantry-beetle','gantry-jelly','guardian','access-beetle','access-turret','gallery-skimmer','depot-crusher','bypass-beetle','bypass-jelly','bridge-skimmer','coolant-warden','canopy-beetle','viaduct-beetle','counterweight-skimmer',...CANOPY_RELAY_REQUIRED];
+    const enemyIds=['dock-beetle','approach-beetle','approach-jelly','gantry-beetle','gantry-jelly','guardian','access-beetle','access-turret','gallery-skimmer','depot-crusher','bypass-beetle','bypass-jelly','bridge-skimmer','coolant-warden','canopy-beetle','viaduct-beetle','counterweight-skimmer','sluice-beetle',...CANOPY_RELAY_REQUIRED];
     s.defeated=Array.isArray(data.defeated)?[...new Set(data.defeated.filter(id=>enemyIds.includes(id)))]:[];
     if(s.flags.canopyRelay&&(!s.flags.magnet||!s.flags.drained||!canopyReady(s)))return null;
     s.signals=Array.isArray(data.signals)?[...new Set(data.signals.filter(id=>SIGNALS.some(signal=>signal.id===id)))]:[];
     s.deaths=Number.isInteger(data.deaths)&&data.deaths>=0?data.deaths:0;
     recover(s);s.events=[];return s;
   }
-  return{WORLD_ROOMS,ZONES,ROUTE_STRIPS,passage,passageOpen,exitPoint,previewRoom,DRAIN_LIFT,RISE_LIFT,SOUNDING,echoTargets,YARD,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
+  return{WORLD_ROOMS,ZONES,ROUTE_STRIPS,passage,passageOpen,exitPoint,previewRoom,DRAIN_LIFT,RISE_LIFT,SOUNDING,echoTargets,YARD,FREIGHT_DOCK,FREIGHT_SERVICE,freightHoist,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
     DRAIN_CACHE,coilPulse,W,H,FLOOR,VERSION,ROVER_W,ROVER_H,GROUND_Y,ROVER_MUZZLE_X,ROVER_MUZZLE_HEIGHT,NAMES,ROOM_COUNT,ROOM_LINKS,isInterior,HATCH,CONSOLE,DOOR,INNER_DOOR,CHASSIS,DEPOT_GATE,DEPOT_HATCH,COIL_NODES,COIL_CONSOLE,MOSS_GATE,COOLING_CONSOLE,CONDENSER_GAP,CANOPY_GATE,CANOPY_MOSS_GATE,CANOPY_RELAY,CANOPY_GAP,CANOPY_RELAY_REQUIRED,canopyReady,SIGNALS,BEACONS,VAULT_WALLS,overlap,near,muzzle,chargeTime,cancelCharge,createGame,step,solids,interact,recover,damage,objective,enterRoom,maxHealth,serialize,restore};
 });

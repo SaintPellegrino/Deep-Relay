@@ -146,6 +146,7 @@
     const p=exit.passage,side=p.dx<0?'WEST':'EAST';
     if(p.style==='scroll'||p.style==='ledge')return side+(p.style==='ledge'?' LEDGE':' TRACK');
     if(p.kind==='drop')return 'DROP SHAFT';
+    if(p.kind==='spillway')return p.dy>0?'SPILLWAY DOWN':'SPILLWAY UP';
     if(p.style==='hatch')return p.dy?'HATCH '+(p.dy>0?'DOWN':'UP'):side+' DOOR';
     if(p.style==='lift')return p.dy>0?'DESCEND':p.dy<0?'ASCEND':'LIFT';
     return p.dy>0?'LOWER GATE':p.dy<0?'UPPER GATE':side+' GATE';

@@ -2,6 +2,7 @@
 (function(root){
   'use strict';
   const W=384,HUD=24,VIEW_BOTTOM=201;
+  const BACKDROP_ZOOM=1.125, BACKING_SCALE=2;
   const assets={dock:'art/runtime/service-dock21.png',sump:'art/runtime/sump21.png',induction:'art/runtime/induction21.png',background:'art/runtime/world05-backdrop.png',mossworks:'art/runtime/mossworks08-backdrop.png',canopy:'art/runtime/canopy12-backdrop.png'};
   // Each room borrows a different architectural view from the same source world.
   // Crops maintain source aspect; no room repeats the complete backdrop by default.
@@ -29,6 +30,21 @@
     29:{source:'crossing',west:2,east:8},30:{source:'crossing',west:26,east:0},31:{source:'crossing',west:9,east:11}
   };
   const images={},status={loaded:[],failed:[]},surfaceCache=new Map();
+  // Crop the original painting before sampling it at the canvas's backing resolution.
+  // The dock crane and induction coils keep the same focal point as the camera rises.
+  function backdropCrop(image,x,y,width,height){
+    const left=Math.max(0,Math.min(image.naturalWidth-width,x));
+    const top=Math.max(0,Math.min(image.naturalHeight-height,y));
+    const w=width/BACKDROP_ZOOM,h=height/BACKDROP_ZOOM;
+    return {x:left+(width-w)/2,y:top+(height-h)/2,w,h};
+  }
+  function districtCrop(room,image,cameraY){
+    const left=room===2?100:0,w=image.naturalWidth-left;
+    return backdropCrop(image,left,16+cameraY*.18,w,w*178/W);
+  }
+  function zoomDistrict(c,top){
+    c.translate(W/2,top+89);c.scale(BACKDROP_ZOOM,BACKDROP_ZOOM);c.translate(-W/2,-top-89);
+  }
   function rect(c,x,y,w,h,color){
     if(w<=0||h<=0)return;
     c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));
@@ -919,9 +935,37 @@
       }
     }
   }
+  function inductionArcs(c,s,t,cameraY){
+    const image=images.induction;
+    if(!image.complete||!image.naturalWidth)return;
+    const crop=districtCrop(3,image,cameraY);
+    // Terminals on the three copper windings in induction21, in source pixels.
+    for(const [index,ends] of [[151,130,190,106],[271,111,307,145]].entries()){
+      const cycle=(t*.43+index*.47+.16)%1;
+      const power=s.flags?.magnet?1:.55;
+      const envelope=cycle<.42?Math.sin(Math.PI*cycle/.42)*power:0;
+      if(envelope<.04)continue;
+      const [ax,ay,bx,by]=ends;
+      const x=(ax-crop.x)*W/crop.w,y=(ay-crop.y)*178/crop.h;
+      const dx=(bx-ax)*W/crop.w,dy=(by-ay)*178/crop.h;
+      const frame=Math.floor(t*9)+index*37;
+      haze(c,tones.blue,x+dx/2,y+dy/2,18,10,envelope*.19);
+      c.globalAlpha=envelope*.78;
+      let px=x,py=y;
+      for(let i=1;i<=6;i++){
+        const f=i/6,spread=Math.sin(f*Math.PI);
+        const nx=x+dx*f+(noise(frame*17+i*3)-.5)*5*spread;
+        const ny=y+dy*f+(noise(frame*29+i*7)-.5)*8*spread;
+        stroke(c,px,py,nx,ny,i===1||i===6?'#d2e7e3':'#93c9de');
+        if(i===3)stroke(c,nx,ny,nx-1,ny+4,'#76a4bf');
+        px=nx;py=ny;
+      }
+    }
+  }
   function districtAir(c,s,top){
     const room=s.room,t=atmosphereTime(s);
     c.save();c.translate(0,top);
+    if(room>=20&&room<=28)zoomDistrict(c,0);
     if(room===0){
       lightShaft(c,tones.sun,204,0,112,138,.23);
       lightShaft(c,tones.sun,252,0,75,100,.13);
@@ -935,13 +979,7 @@
       }
     }else if(room===3){
       lightShaft(c,tones.blue,190,0,132,135,.16);
-      for(const [i,x] of [60,113,165].entries()){
-        const phase=(t*.24+i*.33)%1,y=45+phase*49;
-        const gain=s.flags?.magnet ? .68 : .25;
-        haze(c,tones.coil,x,y,12,6,gain*.55*Math.sin(phase*Math.PI));
-        c.globalAlpha=gain*Math.sin(phase*Math.PI);
-        rect(c,x-5,y,9,1,'#eab886');
-      }
+      inductionArcs(c,s,t,top-HUD);
     }else if((room>=11&&room<=19)||room===26){
       // Warm glasshouse skylights give way to cooler condenser vapour underground.
       const canopy=room>=14&&room<=19,shaftX=32+noise(room*8)*208;
@@ -985,9 +1023,8 @@
   function drawDistrict(c,s,cameraY) {
     const image=images[paintedRooms[s.room]];
     if(!image?.complete||!image.naturalWidth)return false;
-    const top=HUD+cameraY, inset=s.room===2?100:0;
-    const sw=image.naturalWidth-inset,sh=sw*178/W;
-    const sy=Math.max(0,Math.min(image.naturalHeight-sh,16+cameraY*.18));
+    const top=HUD+cameraY;
+    const {x:inset,y:sy,w:sw,h:sh}=districtCrop(s.room,image,cameraY);
     c.drawImage(image,inset,sy,sw,sh,0,top,W,178);
     if((s.room===1||s.room===2)&&!s.flags?.drained&&!reducedMotion?.matches){
       paintedWater(c,image,inset,sy,sw,sh,top,s.t||0);
@@ -1073,15 +1110,15 @@
     let cached=edgePaintings.get(key);
     if(!cached||cached.revision!==revision){
       const strip=document.createElement('canvas');
-      strip.width=BLEND_WIDTH;strip.height=VIEW_BOTTOM-HUD;
+      strip.width=BLEND_WIDTH*BACKING_SCALE;strip.height=(VIEW_BOTTOM-HUD)*BACKING_SCALE;
       const d=strip.getContext('2d');
-      d.save();d.translate(edge.atWestEdge?W:BLEND_WIDTH,-HUD);d.scale(-1,1);
+      d.save();d.scale(BACKING_SCALE,BACKING_SCALE);d.translate(edge.atWestEdge?W:BLEND_WIDTH,-HUD);d.scale(-1,1);
       drawBackdropArt(d,{...s,room:edge.neighbor,t:0},0);
       d.restore();
       featherMargin(strip,edge.atWestEdge);
       cached={revision,strip};edgePaintings.set(key,cached);
     }
-    c.drawImage(cached.strip,edge.atWestEdge?0:W-BLEND_WIDTH,HUD+cameraY);
+    c.drawImage(cached.strip,edge.atWestEdge?0:W-BLEND_WIDTH,HUD+cameraY,BLEND_WIDTH,VIEW_BOTTOM-HUD);
   }
   function trestlePost(c,x,y){
     rect(c,x-1,y,4,184-y,'#273d46');rect(c,x,y,1,184-y,'#516469');
@@ -1261,37 +1298,39 @@
   }
   const crossingPlates=new Map();
   function drawCrossing(c,s,screenTop,frame){
+    const height=VIEW_BOTTOM-HUD;
     const revision=status.loaded.length+':'+!!s.flags.drained;
     let cached=crossingPlates.get(s.room);
     if(!cached||cached.revision!==revision){
-      const plate=document.createElement('canvas');plate.width=W;plate.height=VIEW_BOTTOM-HUD;
+      const plate=document.createElement('canvas');plate.width=W*BACKING_SCALE;plate.height=height*BACKING_SCALE;
       const d=plate.getContext('2d');
       // Reflect the two adjoining vistas into the crossing. Their outer edges
       // line up with the original paintings while the architecture joins them.
       for(const [i,room] of [frame.west,frame.east].entries()){
-        const side=document.createElement('canvas');side.width=W;side.height=plate.height;
+        const side=document.createElement('canvas');side.width=plate.width;side.height=plate.height;
         const g=side.getContext('2d');
+        g.scale(BACKING_SCALE,BACKING_SCALE);
         g.translate(W,-HUD);g.scale(-1,1);
         drawBackdropArt(g,{...s,room,t:0},0);
         if(i){
           g.setTransform(1,0,0,1,0,0);
-          const fade=g.createLinearGradient(65,0,W-65,0);
+          const fade=g.createLinearGradient(65*BACKING_SCALE,0,(W-65)*BACKING_SCALE,0);
           fade.addColorStop(0,'transparent');fade.addColorStop(1,'#000');
-          g.globalCompositeOperation='destination-in';g.fillStyle=fade;g.fillRect(0,0,W,plate.height);
+          g.globalCompositeOperation='destination-in';g.fillStyle=fade;g.fillRect(0,0,plate.width,plate.height);
         }
         d.drawImage(side,0,0);
       }
-      rect(d,0,0,W,plate.height,'#14282d38');
-      const detail=document.createElement('canvas');detail.width=W;detail.height=plate.height;
+      rect(d,0,0,plate.width,plate.height,'#14282d38');
+      const detail=document.createElement('canvas');detail.width=W;detail.height=height;
       const structure=detail.getContext('2d');
       if(s.room===29)sluiceWheelhouse(structure);
       if(s.room===30)bellmouthTrolley(structure);
       if(s.room===31)freightGantry(structure);
       patina(structure,W,detail.height,852*s.room,21);
-      d.globalAlpha=.84;d.drawImage(detail,0,0);
+      d.globalAlpha=.84;d.imageSmoothingEnabled=false;d.drawImage(detail,0,0,plate.width,plate.height);
       cached={revision,plate};crossingPlates.set(s.room,cached);
     }
-    c.drawImage(cached.plate,0,screenTop);
+    c.drawImage(cached.plate,0,screenTop,W,height);
   }
   function drawBackground(c,s,{cameraY=0}={}){
     drawBackdropArt(c,s,cameraY);
@@ -1309,12 +1348,11 @@
       drawCrossing(c,s,screenTop,frame);
       return;
     }
-    if(frame.source==='sounding'){
-      drawSounding(c,s,screenTop,frame.panel);
-      return;
-    }
-    if(frame.source==='switchyard'){
-      drawYard(c,s,screenTop,frame.panel);
+    if(frame.source==='sounding'||frame.source==='switchyard'){
+      c.save();zoomDistrict(c,screenTop);
+      if(frame.source==='sounding')drawSounding(c,s,screenTop,frame.panel);
+      else drawYard(c,s,screenTop,frame.panel);
+      c.restore();
       return;
     }
     const hasCanopy=images.canopy&&images.canopy.complete&&images.canopy.naturalWidth;
@@ -1322,12 +1360,12 @@
     const image=frame.source==='canopy'&&hasCanopy?images.canopy:(useMoss||frame.source==='canopy')&&hasMoss?images.mossworks:images.background;
     if(image&&image.complete&&image.naturalWidth){
       c.save();c.globalAlpha=warm?.62:.92;
-      const sw=image.naturalWidth*frame.w,sh=sw*190/384;
-      const sx=Math.min(image.naturalWidth-sw,image.naturalWidth*frame.x),sy=Math.min(image.naturalHeight-sh,image.naturalHeight*frame.y);
+      const width=image.naturalWidth*frame.w;
+      const crop=backdropCrop(image,image.naturalWidth*frame.x,image.naturalHeight*frame.y,width,width*190/W);
       if(frame.mirror){c.translate(384,0);c.scale(-1,1);}
       // The source already contains its machinery, roots, and lights. Keep that
       // composition intact instead of laying procedural industrial props on top.
-      c.drawImage(image,sx,sy,sw,sh,0,screenTop-4-cameraY*.12,384,190);c.restore();
+      c.drawImage(image,crop.x,crop.y,crop.w,crop.h,0,screenTop-4-cameraY*.12,W,190);c.restore();
       rect(c,0,screenTop,384,177,frame.grade||(warm?'#172c2e35':'#102f3518'));
     }else distantArchitecture(c,s,cameraY);
     if(s.room===0||s.room===1)stationAtmosphere(c,s,cameraY);
@@ -1568,8 +1606,117 @@
     d.globalCompositeOperation='destination-in';d.fillStyle=change;d.fillRect(0,0,w,h);
     c.drawImage(layer,0,0);
   }
+  function roofPanel(c,w,h,rand){
+    // Recessed ducts above a continuous lower flange give the tunnel a readable soffit.
+    rect(c,0,0,w,h,'#15282f');
+    for(let y=h-16;y>-38;y-=34){
+      rect(c,0,y,w,4,'#293b40');rect(c,0,y+4,w,1,'#394b4c');
+      for(let x=-18;x<w;x+=48){
+        stroke(c,x,y+2,x+26,y-25,'#2e4145');stroke(c,x+2,y+2,x+28,y-25,'#263c42');
+      }
+    }
+    const ductY=h-25;
+    rect(c,0,ductY,w,6,'#344a4c');rect(c,0,ductY+1,w,1,'#69736a');
+    for(let x=6;x<w;x+=37){
+      rect(c,x,ductY-2,4,10,'#455a59');rect(c,x+1,ductY-1,1,8,'#829084');
+    }
+    rect(c,0,h-12,w,10,'#435453');rect(c,0,h-12,w,1,'#66746b');
+    for(let x=2;x<w;x+=45){bolt(c,x,h-7);rect(c,x+10,h-7,22+rand(8),1,'#35454a');}
+    rect(c,0,h-3,w,3,'#202f35');rect(c,0,h-2,w,1,'#9d9c81');
+    if(w>=64){rect(c,11,h-6,16,3,'#202e32');rect(c,13,h-5,12,2,'#d5b777');}
+  }
+  function rootFace(c,w,h,ceiling,rand){
+    rect(c,0,0,w,h,'#30403a');
+    for(let y=-8;y<h+12;y+=7){
+      let last=y;
+      for(let x=0;x<w;x+=14){
+        const next=y+rand(6);
+        stroke(c,x,last,x+14,next,'#4b5542');
+        stroke(c,x,last+2,x+14,next+2,'#253d37');
+        last=next;
+      }
+    }
+    // Knots collect along the root's lower surface. Their irregular outlines
+    // and split grain stay attached to the same branch as the camera pans.
+    for(let x=12+rand(12);x<w;x+=29+rand(31)){
+      const y=ceiling?h-8-rand(10):Math.min(h-5,5+rand(8));
+      oval(c,x,y,7,3,'#243b34');oval(c,x,y-1,5,2,'#667457');
+      oval(c,x+1,y-1,3,1,'#39483b');stroke(c,x+5,y-1,x+15,y-3,'#5d6c50');
+    }
+    const edge=ceiling?h-3:1;
+    rect(c,0,edge,w,2,ceiling?'#788266':'#a4ae82');
+    for(let x=2;x<w;x+=10+rand(10)){
+      const length=4+rand(12);
+      rect(c,x,edge+(ceiling?-2:2),length,2,'#758860');
+      rect(c,x+1,edge+(ceiling?-4:4),Math.max(2,length-4),2,'#506f51');
+    }
+  }
+  function beltFrame(c,w,h){
+    rect(c,0,0,w,h,'#283b42');rect(c,2,10,w-4,h-12,'#4b5754');
+    for(let x=5;x<w-5;x+=41){
+      rect(c,x,17,Math.min(34,w-x-3),Math.max(3,h-25),'#344649');
+      stroke(c,x,Math.max(20,h-10),Math.min(w-3,x+22),17,'#667168');
+      if(x+35<w&&h>37){
+        rect(c,x+7,h-22,16,8,'#283b3d');
+        for(let slot=0;slot<4;slot++)rect(c,x+9+slot*3,h-21,1,5,'#79837a');
+        bolt(c,x+27,h-12);
+      }
+    }
+    rect(c,0,0,w,4,'#938d76');rect(c,0,4,w,11,'#28353b');
+    for(let x=6;x<w;x+=16){oval(c,x,9,5,4,'#687673');oval(c,x,9,2,2,'#2a4045');}
+    rect(c,0,15,w,2,'#987a59');
+  }
+  function catwalk(c,w,h){
+    rect(c,0,0,w,h,'#24353c');rect(c,0,0,w,3,'#b7b29b');rect(c,0,3,w,2,'#72837d');
+    for(let x=-6;x<w;x+=24){
+      stroke(c,x,5,x+10,h-3,'#71817b');stroke(c,x+10,h-3,x+20,5,'#4f6567');
+      rect(c,x+11,2,2,2,'#4c605f');
+    }
+    rect(c,0,h-2,w,1,'#859089');
+  }
+  function drawSupports(c,blocks,s){
+    for(const b of blocks){
+      if(b.ceiling&&b.x>=0&&b.w>=42){
+        // Recessed posts and trailing vine roots sit behind the playable edge.
+        // Keep the silhouettes open underneath so the lower passage reads at speed.
+        const x=b.x+Math.round(b.w*.22),y=b.y+b.h;
+        if(b.structure==='root'){
+          for(let j=0;j<3;j++){
+            const vx=x+j*8,vy=y+7+(j%2)*6;
+            stroke(c,vx,y-2,vx-3,vy,'#57694a');stroke(c,vx-3,vy,vx-1,vy+4,'#6b7a52');
+            oval(c,vx-4,vy-2,3,1,'#748259');
+          }
+        }else if(y>82&&s.room!==22){
+          rect(c,x,y,4,184-y,'#2b4046');rect(c,x,y,1,184-y,'#5d706f');
+          stroke(c,x+2,y+18,x+18,y,'#4d6261');rect(c,x-3,180,10,4,'#394e51');
+        }
+      }
+      if(b.ceiling||(b.structure!=='deck'&&b.structure!=='root')||b.h>16)continue;
+      const bottom=b.y+b.h;
+      if(s.room===22){
+        // Cantilever brackets return to the adjacent magnetic pier.
+        stroke(c,b.x,bottom+20,b.x+30,bottom,'#506063');stroke(c,b.x,bottom+17,b.x+23,bottom,'#76847a');
+        continue;
+      }
+      for(const foot of [b.x+8,b.x+b.w-9]){
+        const below=blocks.filter(other=>other!==b&&other.x<=foot&&foot<other.x+other.w&&other.y>=bottom);
+        if(!below.length)continue;
+        const floor=Math.min(...below.map(other=>other.y));
+        if(b.structure==='root'){
+          const bend=foot<b.x+b.w/2?-9:9;
+          polygon(c,[[foot-3,bottom],[foot+5,bottom],[foot+bend+2,floor-4],[foot+bend+9,floor],[foot+bend-5,floor]],'#485746');
+          stroke(c,foot,bottom,foot+bend,floor-2,'#778264');
+        }else{
+          rect(c,foot-1,bottom,3,floor-bottom,'#384e51');rect(c,foot-1,bottom,1,floor-bottom,'#6a7b74');
+          const inward=foot<b.x+b.w/2?1:-1;
+          stroke(c,foot,Math.min(bottom+15,floor),foot+inward*14,bottom,'#627576');
+          rect(c,foot-4,floor-2,9,2,'#556760');
+        }
+      }
+    }
+  }
   function solidFace(b,s,w,h,interior,ground){
-    const key=[s.room,b.x,b.y,w,h,!!b.metal,sourceReady()].join(',');
+    const key=[s.room,b.x,b.y,w,h,b.structure,!!b.ceiling,!!b.metal,sourceReady()].join(',');
     let face=surfaceCache.get(key);
     if(!face){
       face=document.createElement('canvas');face.width=w*TERRAIN_SCALE;face.height=h*TERRAIN_SCALE;
@@ -1577,12 +1724,24 @@
       const rand=sampler(199*s.room+b.x*13+b.y*7+w+h);
       const yard=s.room>=20&&s.room<=25,kiln=s.room===23||s.room===27,green=(s.room>=11&&s.room<20)||s.room===26||s.room===30;
       const p=rockColors[kiln?'kiln':yard?'yard':green?'moss':'sump'];
-      if(interior)pressurePanel(ctx,width,height,rand);
+      if(b.structure==='roof')roofPanel(ctx,width,height,rand);
+      else if(b.structure==='root')rootFace(ctx,width,height,b.ceiling,rand);
+      else if(b.structure==='deck')catwalk(ctx,width,height);
+      else if(b.structure==='belt')beltFrame(ctx,width,height);
+      else if(b.structure==='bank')rockFace(ctx,width,height,rand,p,b.x*TERRAIN_SCALE,s.room);
+      else if(interior)pressurePanel(ctx,width,height,rand);
       else if(b.metal&&b.h>30)magneticRail(ctx,width,height);
       else if(b.metal||!ground&&b.h<=12)beam(ctx,width,height,rand);
       else if(!ground&&w<=24&&h>=54)shutter(ctx,width,height,rand);
       else if(ground&&(yard||s.room===8||s.room===9||s.room===31))railBed(ctx,width,height,rand,p);
       else rockFace(ctx,width,height,rand,p,ground?b.x*TERRAIN_SCALE:null,s.room);
+      if(['roof','root','belt','deck'].includes(b.structure)){
+        patina(ctx,width,height,s.room*107+b.x+b.y,18);
+        const material=ctx.createLinearGradient(0,0,0,height);
+        material.addColorStop(0,b.ceiling?'#071a2338':'#cfbc8c09');
+        material.addColorStop(.8,'#142c3408');material.addColorStop(1,b.ceiling?'#c6b47e0f':'#11232940');
+        ctx.fillStyle=material;ctx.fillRect(0,0,width,height);
+      }
       if(ground&&s.room===0)berthFloor(ctx,width,rand);
       if(ground&&roomFrames[s.room]?.source==='crossing')crossingFloor(ctx,width,height,s.room,rand);
       if(ground){
@@ -1623,11 +1782,15 @@
     const face=solidFace(b,s,w,h,interior,ground);
     if(interior&&b.x>16&&b.x<360&&b.y>40&&b.y<183){rect(c,b.x+2,b.y+2,w+1,h+2,'#071d2466');}
     c.drawImage(face,b.x,b.y,w,h);
+    if(b.structure==='belt'){
+      const travel=Math.floor(atmosphereTime(s)*16);
+      for(let x=(travel%8+8)%8;x<b.w;x+=8)rect(c,b.x+x,b.y,Math.min(2,b.w-x),1,'#d0b785');
+    }
     if(ground)blendGround(c,b,s);
     if(!interior&&b.metal&&b.h>50&&s.flags.magnet)railGlints(c,b,atmosphereTime(s));
   }
   // Compatibility hooks for older callers. Decorative machinery was removed
   // deliberately; actual gates, devices, actors, and collision remain elsewhere.
   function removedDecoration(){}
-  root.DeepRelayEnvironment={version:21,ready,drawBackground,drawInteriorDetail,drawSolid,drawTerrain:drawSolid,drawCrane:removedDecoration,drawGantry:removedDecoration,drawSluice:removedDecoration,drawPumpDrive:removedDecoration,diagnostics:status,assets,roomFrames,viewport:{top:25,bottom:201}};
+  root.DeepRelayEnvironment={version:26,ready,drawBackground,drawInteriorDetail,drawSolid,drawSupports,drawTerrain:drawSolid,drawCrane:removedDecoration,drawGantry:removedDecoration,drawSluice:removedDecoration,drawPumpDrive:removedDecoration,diagnostics:status,assets,roomFrames,viewport:{top:25,bottom:201}};
 })(window);

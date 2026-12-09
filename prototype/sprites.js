@@ -49,13 +49,16 @@
   function rigState(p,options={}){
     const wall=p.climbing&&p.wallSide?Math.sign(p.wallSide):0,face=wall||p.face||1;
     const aimUp=!wall&&(p.aimY||0)<0;
-    const travel=wall?-p.y*wall:p.x,moving=Math.abs(p.vx||0)>5||!!wall;
+    const travel=options.wheelTravel??(wall?-p.y*wall:p.x);
+    const moving=!options.parked&&(wall?Math.abs(p.vy||0)>5:Math.abs(p.vx||0)>5);
     const landing=Math.min(1,Math.max(0,(options.landing||0)/.12));
-    const suspension=(moving?Math.sin(travel*.44)*.22:0)+landing*1.15+(!wall&&!p.grounded&&Math.abs(p.vy||0)>8?-.35:0);
+    const compression=1.8*landing*Math.cos((1-landing)*Math.PI*1.55);
+    const suspension=(moving?Math.sin(travel*.44)*.22:0)+compression+(!wall&&!p.grounded&&Math.abs(p.vy||0)>8?-.35:0);
+    const kick=Math.min(1,(options.recoil||0)/.145);
     return{root:{x:Math.round(p.x+(wall?(wall>0?p.w:0):p.w/2)),y:Math.round(p.y+(wall?p.h/2:p.h)),angle:wall>0?-Math.PI/2:wall<0?Math.PI/2:0,face},
       wheels:RIG.wheelCenters.map(([x,y],i)=>({x,y,radius:RIG.wheelRadii[i],angle:travel/8*face})),
       hull:{...RIG.hull,y:RIG.hull.y+suspension,angle:moving?Math.sin(travel*.26)*.007:0},
-      cannon:{...RIG.cannon,x:RIG.cannon.x-Math.min(1,Math.max(0,(options.recoil||0)/.12))*1.5,y:RIG.cannon.y+landing*.22,angle:aimUp?-Math.PI/2:0,pivot:{x:aimUp?-face:RIG.cannonPivot.x,y:RIG.cannonPivot.y}},
+      cannon:{...RIG.cannon,x:RIG.cannon.x-4*kick*kick,y:RIG.cannon.y+suspension,angle:aimUp?-Math.PI/2:0,pivot:{x:aimUp?-face:RIG.cannonPivot.x,y:RIG.cannonPivot.y}},
       muzzle:aimUp?{x:-face,y:RIG.upMuzzle.y}:{...RIG.muzzle},aimUp,suspension};
   }
   function cannonAim(ctx,pose,paint){
@@ -221,12 +224,22 @@
   }
   function pilotAnimation(p,options={}){
     const time=options.time||0;
+    // Keep the same contact frame while walking into a wall, and reverse it
+    // when backing away while the sidearm stays trained on a target.
+    const stride=options.strideTravel===undefined?time*12:options.strideTravel/3;
+    const step=(Math.floor(stride)%8+8)%8;
+    if(options.vault){
+      const walking=Math.abs(p.vx||0)+Math.abs(p.vy||0)>4;
+      const firing=options.recoil>0,aimY=p.aimY||0;
+      const key=aimY<0?'back':aimY>0?'front':walking?(firing?'runShot':'run'):(firing?'fire':'idle');
+      return{key,frame:walking?step:0};
+    }
     if((p.inv||0)>.85)return{key:'hurt',frame:Math.floor(time*9)%2};
     if(p.grounded===false){
       const vy=p.vy||0;
       return{key:'jump',frame:vy<-85?0:vy<-20?1:vy<30?2:vy<95?3:4};
     }
-    if(Math.abs(p.vx||0)>4)return{key:options.recoil>0?'runShot':'run',frame:Math.floor(time*12)%8};
+    if(Math.abs(p.vx||0)>4)return{key:options.recoil>0?'runShot':'run',frame:step};
     return{key:options.recoil>0?'fire':'idle',frame:Math.floor(time*3)%4};
   }
   // Native-pixel cuts from the same original suit used for the interior and HUD.
@@ -301,15 +314,8 @@
   }
   const PILOT_ROWS={idle:0,fire:1,run:2,runShot:3,jump:4,hurt:5,front:6,back:7};
   function drawNativePilot(ctx,p,options){
-    let pose=pilotAnimation(p,options),face=p.face||1;
-    const time=options.time||0;
-    if(options.vault){
-      const walking=Math.abs(p.vx||0)+Math.abs(p.vy||0)>4;
-      const firing=options.recoil>0,aimY=p.aimY||0;
-      face=aimY?1:p.aimX||face;
-      const key=aimY<0?'back':aimY>0?'front':walking?(firing?'runShot':'run'):(firing?'fire':'idle');
-      pose={key,frame:walking?Math.floor(time*12)%8:0};
-    }
+    const pose=pilotAnimation(p,options);
+    const face=options.vault?(p.aimY?1:p.aimX||p.face||1):p.face||1;
     ctx.save();ctx.imageSmoothingEnabled=false;
     ctx.translate(Math.round(p.x+p.w/2),Math.round(p.y+p.h));if(face<0)ctx.scale(-1,1);
     // The same 2:1 atlas and sole anchor serve both views and the HUD portrait.
@@ -415,17 +421,29 @@
   function drawNativeFauna(ctx,e,options){
     const time=options.time||0,row=FAUNA_ROWS[e.kind],flying=e.kind==='skimmer';
     const fps=e.kind==='beetle'?(Math.abs(e.vx||0)>1?9:3):flying?9:6;
-    const frame=Math.floor(time*fps)%6,flash=(e.hitTimer||0)>0&&Math.floor(time*30)%2===0;
+    const frame=e.phase==='stunned'?0:Math.floor(time*fps)%6,flash=(e.hitTimer||0)>0&&Math.floor(time*30)%2===0;
     const alt=flying?Math.round(e.y+e.h/2):Math.round(e.y+e.h);
     const source=bitmaps.nativeFauna,y=flying?-11.5:-20.5;
     ctx.save();ctx.imageSmoothingEnabled=false;
     ctx.translate(Math.round(e.x+e.w/2),alt);
-    if((e.kind==='beetle'||flying)&&(e.vx||e.face||1)<0)ctx.scale(-1,1);
-    if(flying&&e.phase==='attack')ctx.rotate(-.12);
+    let face=e.vx||e.face||1;
+    if(flying){
+      // The skimmer stores a target, not a horizontal velocity. Its snout
+      // tracks the dive and turns back towards the perch on the return glide.
+      const attackSide=Math.sign((e.targetX??e.baseX)-e.baseX)||1;
+      face=e.phase==='float'&&e.targetX!==undefined?-attackSide:attackSide;
+    }
+    if((e.kind==='beetle'||flying)&&face<0)ctx.scale(-1,1);
+    if(flying&&e.phase==='attack'){
+      const cycle=(e.t||0)%3.6;
+      const dive=Math.min(1,Math.max(0,(cycle-2.45)/.17));
+      const climb=Math.min(1,Math.max(0,(cycle-3.05)/.19));
+      ctx.rotate(dive*.28-climb*.45);
+    }
     if(e.phase==='tell'){
       if(e.kind==='beetle'){ctx.scale(1.04,.91);ctx.rotate(-.04);}
       if(e.kind==='jelly')ctx.scale(.9,1.06);
-      if(flying)ctx.rotate(.08);
+      if(flying)ctx.rotate(.07);
     }
     ctx.drawImage(source,frame*64,row*48,64,48,-16,y,32,24);
     if(e.phase==='tell' && e.kind==='jelly'){
