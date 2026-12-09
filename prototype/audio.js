@@ -4,7 +4,7 @@
   else root.DeepRelayAudio=factory();
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const MAX_VOICES=20,noiseCache=new WeakMap();
+  const MAX_VOICES=20,noiseCache=new WeakMap(),sidearmCache=new WeakMap();
   const sourceScript=typeof document!=='undefined'&&document.currentScript?document.currentScript.src:'';
   const sampleBase=sourceScript?new URL('../audio/runtime/',sourceScript).href:'audio/runtime/';
   const SAMPLE_FILES={cannon:'laserLarge_000.ogg',charged:'laserLarge_003.ogg',metal:'impactMetal_000.ogg',destroy:'explosionCrunch_000.ogg',board:'doorOpen_000.ogg',relay:'computerNoise_000.ogg'};
@@ -48,6 +48,28 @@
     for(let i=0;i<d.length;i++){seed=(Math.imul(seed,1664525)+1013904223)|0;d[i]=(seed>>>0)/2147483648-1;}
     noiseCache.set(ctx,b);return b;
   }
+  function sidearmPulse(ctx,charged){
+    let pair=sidearmCache.get(ctx);
+    if(!pair){pair=[];sidearmCache.set(ctx,pair);}
+    const slot=Number(charged);
+    if(pair[slot])return pair[slot];
+    const rate=ctx.sampleRate,duration=charged?.235:.155;
+    const buffer=ctx.createBuffer(1,Math.ceil(rate*duration),rate),data=buffer.getChannelData(0);
+    const frequency=charged?173:221,decay=charged?.048:.031;
+    for(let i=0;i<data.length;i++){
+      const t=i/rate,phase=2*Math.PI*t*frequency;
+      // A fixed-pitch carrier loses its noisy sidebands as the field discharges.
+      const depth=(charged?3.3:2.7)*Math.exp(-t/.014)+.35*Math.exp(-t/.046);
+      const carrier=Math.sin(phase+depth*Math.sin(phase*2.37+.38*Math.sin(phase*4.83)));
+      const body=(.56*carrier+.18*Math.sin(phase*.5))*Math.exp(-t/decay);
+      const rim=.17*Math.sin(phase*4.21+1.1*Math.sin(phase*3.09))*Math.exp(-t/.016);
+      // Close partials leave a faint beating aftertone; the charge excites it longer.
+      const aftertone=(Math.sin(phase*2.94)+Math.sin(phase*3.02))*(charged?.095:.065)*
+        (1-Math.exp(-t/.014))*Math.exp(-t/(charged?.073:.048));
+      data[i]=(1-Math.exp(-t/.0017))*(body+rim+aftertone);
+    }
+    pair[slot]=buffer;return buffer;
+  }
   function createMaster(ctx,destination=ctx.destination){
     const music=ctx.createGain(),effects=ctx.createGain(),sum=ctx.createGain(),compressor=ctx.createDynamicsCompressor(),limiter=ctx.createWaveShaper(),output=ctx.createGain();
     music.gain.value=.88;effects.gain.value=.8;sum.gain.value=.8;
@@ -77,7 +99,8 @@
       else source.start(at);
       source.stop(at+duration+.01);longest=Math.max(longest,delay+duration);
     }
-    const sample=sampleFor(e),buffer=sampleBuffers&&sampleBuffers[sample];
+    const pilotPulse=firing&&e.pilot,sample=sampleFor(e);
+    const buffer=pilotPulse?sidearmPulse(ctx,charged):sampleBuffers&&sampleBuffers[sample];
     // Let a glancing hit ring, and give a penetrating hit a short, damped knock.
     // These tails play with either the decoded samples or the synthesized attack.
     if(e.armor&&type==='impact'){
@@ -91,16 +114,7 @@
       layer('sine',heavy?380:810,heavy?210:580,.09,.09,heavy?.20:.115,'lowpass',1700);
       if(heavy)layer('triangle',82,32,.30,.19,.035,'lowpass',350);
     }
-    if(firing&&e.pilot){
-      // A dry broadband crack, a short chamber knock and the slide returning to battery.
-      // The charge opens the lower noise band and leaves a longer reflection in the room.
-      layer('noise',0,0,.043,charged?.72:.60,0,'lowpass',5600);
-      layer('noise',0,0,charged?.105:.072,charged?.85:.69,.001,'bandpass',charged?540:800);
-      layer('sine',charged?174:226,charged?174:226,charged?.076:.047,charged?.25:.17,.001,'lowpass',640);
-      layer('noise',0,0,.024,.26,charged?.044:.032,'bandpass',2250);
-      layer('noise',0,0,.014,.13,charged?.054:.041,'highpass',1900);
-      if(charged)layer('noise',0,0,.075,.23,.024,'lowpass',1700);
-    }else if(firing){
+    if(firing&&!e.pilot){
       // Keep the tank's weight on small speakers as well as in the bass channel.
       layer('noise',0,0,.047,charged?.76:.58,0,'bandpass',1500);
       layer('sine',charged?105:120,charged?52:65,charged?.34:.24,charged?.53:.44,.001,'lowpass',360);
@@ -110,12 +124,13 @@
       if(charged&&e.coil)layer('sine',440,165,.11,.08,.026,'lowpass',1500);
     }
     if(buffer){
-      const cue=SAMPLE_CUES[sample],duration=Math.min(cue.duration,buffer.duration),source=ctx.createBufferSource(),gain=ctx.createGain();
-      const level=cue.gain;
+      const cue=SAMPLE_CUES[sample],duration=pilotPulse?buffer.duration:Math.min(cue.duration,buffer.duration);
+      const source=ctx.createBufferSource(),gain=ctx.createGain(),level=pilotPulse?.9:cue.gain;
+      if(pilotPulse)source.playbackRate.value=1+.006*Math.sin(start*37);
       source.buffer=buffer;source.connect(gain);gain.connect(pan);nodes.push(source,gain);sources.push(source);envelopes.push(gain);
       gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(level,start+Math.min(.003,duration/4));gain.gain.setValueAtTime(level,start+Math.max(duration/2,duration-.025));gain.gain.linearRampToValueAtTime(0,start+duration);
       remaining++;source.onended=()=>{if(--remaining===0)dispose();};source.start(start,0,duration);
-      voice.duration=Math.max(duration,longest);voice.sample=sample;if(active)active.add(voice);return voice;
+      voice.duration=Math.max(duration,longest);if(sample)voice.sample=sample;if(active)active.add(voice);return voice;
     }
     switch(type){
       case'shot':

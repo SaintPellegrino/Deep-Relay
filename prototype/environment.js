@@ -49,12 +49,18 @@
     const w=width/BACKDROP_ZOOM,h=height/BACKDROP_ZOOM;
     return {x:left+(width-w)/2,y:top+(height-h)/2,w,h};
   }
+  const pumpBayWidth=W-14;
   function districtCrop(room,image,cameraY){
-    // The intake turbine belongs to Flooded Approach. Downstream, follow the
-    // channel along the arches on the left bank of the same painting.
-    const channel=room===2,w=image.naturalWidth*(channel ? .58 : 1);
-    const top=channel?image.naturalHeight*.24:16*image.naturalHeight/432;
-    return backdropCrop(image,0,top+cameraY*.18*image.naturalWidth/768,w,w*178/W);
+    if(room===1||room===2){
+      // The complete intake occupies one bay. The adjoining arcade shares its water level.
+      const scale=image.naturalWidth/pumpBayWidth,waterY=image.naturalHeight*.72;
+      const bayY=Math.max(0,Math.min(image.naturalHeight-178*scale,8+cameraY*.12));
+      if(room===1)return {x:0,y:bayY,w:image.naturalWidth,h:178*scale};
+      const w=image.naturalWidth*.54,channelScale=w/W;
+      return {x:image.naturalWidth*.04,y:waterY-(waterY-bayY)*channelScale/scale,w,h:178*channelScale};
+    }
+    const w=image.naturalWidth;
+    return backdropCrop(image,0,16*image.naturalHeight/432+cameraY*.18*w/768,w,w*178/W);
   }
   function zoomDistrict(c,top){
     c.translate(W/2,top+89);c.scale(BACKDROP_ZOOM,BACKDROP_ZOOM);c.translate(-W/2,-top-89);
@@ -1168,11 +1174,14 @@
     if(!image?.complete||!image.naturalWidth)return false;
     const top=HUD+cameraY;
     const crop=districtCrop(s.room,image,cameraY),{x:inset,y:sy,w:sw,h:sh}=crop;
+    c.save();
+    if(s.room===1)c.scale(pumpBayWidth/W,1);
     c.drawImage(image,inset,sy,sw,sh,0,top,W,178);
     if(s.room===1&&s.flags?.drained&&!reducedMotion?.matches)runningIntake(c,image,crop,top,s.t||0);
     if((s.room===1||s.room===2)&&!s.flags?.drained&&!reducedMotion?.matches){
       paintedWater(c,image,inset,sy,sw,sh,top,s.t||0);
     }
+    c.restore();
     rect(c,0,top,W,178,s.room===0?'#14223548':s.room===3?'#09132a32':'#0a22272c');
     if(s.room===1&&!s.flags.drained){
       for(let n=0;n<9;n++){
@@ -1239,6 +1248,66 @@
     });
   }
   const BLEND_WIDTH=36;
+  // The intake wall and the arcade meet at the waterline. Only the water
+  // crosses the join; the pier's reflection softens with depth.
+  function pierWater(image){
+    const d=illustration(48,48),east=illustration(48,48);
+    const w=image.naturalWidth,h=image.naturalHeight,water=h*.72;
+    const bayScale=w/pumpBayWidth,channel=districtCrop(2,image,0),scale=channel.w/W;
+    const lip=24-(W-pumpBayWidth);
+    d.drawImage(image,w-lip*bayScale,water,lip*bayScale,48*bayScale,0,0,lip,48);
+    d.save();d.translate(lip,0);d.scale(-1,1);
+    d.drawImage(image,w-(48-lip)*bayScale,water,(48-lip)*bayScale,48*bayScale,-(48-lip),0,48-lip,48);d.restore();
+    east.drawImage(image,channel.x-24*scale,water,48*scale,48*scale,0,0,48,48);
+    const mix=east.createLinearGradient(4,0,42,0);
+    mix.addColorStop(0,'transparent');mix.addColorStop(1,'black');
+    east.globalCompositeOperation='destination-in';east.fillStyle=mix;east.fillRect(0,0,48,48);
+    d.drawImage(east.canvas,0,0,48,48);
+    const reflection=illustration(40,48);
+    reflection.drawImage(image,w*.565,water,w*.035,h*.25,4,0,31,48);
+    const sides=reflection.createLinearGradient(4,0,35,0);
+    sides.addColorStop(0,'transparent');sides.addColorStop(.25,'black');
+    sides.addColorStop(.73,'black');sides.addColorStop(1,'transparent');
+    reflection.globalCompositeOperation='destination-in';reflection.fillStyle=sides;reflection.fillRect(0,0,40,48);
+    const depth=reflection.createLinearGradient(0,0,0,48);
+    depth.addColorStop(0,'#000');depth.addColorStop(1,'transparent');
+    reflection.fillStyle=depth;reflection.fillRect(0,0,40,48);
+    d.drawImage(reflection.canvas,6,0,40,48);
+    d.fillStyle='#0a22272c';d.fillRect(0,0,48,48);
+    const edges=d.createLinearGradient(0,0,48,0);
+    edges.addColorStop(0,'transparent');edges.addColorStop(lip/48,'black');
+    edges.addColorStop(.77,'black');edges.addColorStop(1,'transparent');
+    d.globalCompositeOperation='destination-in';d.fillStyle=edges;d.fillRect(0,0,48,48);
+    return d.canvas;
+  }
+  let pumpPier,pumpReflection;
+  function drawPumpPier(c,room,cameraY){
+    const image=images.sump;
+    if(!image.complete||!image.naturalWidth)return;
+    // One opaque pier spans both rooms. Its fluted cap, masonry shaft and plinth
+    // come from the iron column in the painting. Both faces share the same raster.
+    if(!pumpPier){
+      const d=illustration(40,133),w=image.naturalWidth,h=image.naturalHeight;
+      d.drawImage(image,w*.565,0,w*.035,h*.72,4,0,31,133);
+      const shade=d.createLinearGradient(4,0,35,0);
+      shade.addColorStop(0,'#1b23245c');shade.addColorStop(.16,'#89907735');
+      shade.addColorStop(.57,'#172c2b0a');shade.addColorStop(.74,'#2739376a');shade.addColorStop(1,'#0f2026ac');
+      d.fillStyle=shade;d.fillRect(4,0,31,133);
+      for(const [y,height] of [[30,4],[34,3],[88,3],[126,4],[130,2]]){
+        d.drawImage(image,w*.565,h*.315,w*.064,h*.014,1,y,37,height);
+        d.fillStyle='#293e3b';d.fillRect(1,y+height-1,37,1);
+      }
+      d.fillStyle='#9e9c783b';d.fillRect(5,38,1,49);
+      pumpPier=d.canvas;pumpReflection=pierWater(image);
+    }
+    const origin=room===1?W:0;
+    // Register the water and reflection at the same height as the far wall, on jumps as well.
+    const crop=districtCrop(1,image,cameraY);
+    const waterY=(image.naturalHeight*.72-crop.y)*178/crop.h;
+    const dstX=origin-18,top=HUD+cameraY;
+    c.drawImage(pumpPier,dstX,top,40,waterY+.5);
+    c.drawImage(pumpReflection,origin-24,top+waterY,48,178-waterY);
+  }
   function featherMargin(canvas,atWestEdge){
     const d=canvas.getContext('2d'),mask=d.createLinearGradient(0,0,canvas.width,0);
     mask.addColorStop(0,atWestEdge?'rgba(0,0,0,.5)':'transparent');
@@ -1331,6 +1400,10 @@
   }
   function passageScenery(c,s,cameraY){
     for(const edge of passageEdges.get(s.room)||[]){
+      if(edge.westRoom===1){
+        drawPumpPier(c,s.room,cameraY);
+        continue;
+      }
       blendPassage(c,s,edge,cameraY);
       const plate=passageStructure(edge.westRoom),half=plate.width/2;
       c.drawImage(plate,edge.atWestEdge?half:0,0,half,plate.height,
@@ -1496,7 +1569,7 @@
       if(s.room===30)bellmouthTrolley(structure);
       if(s.room===31)freightGantry(structure);
       patina(structure,W,height,852*s.room,18);
-      d.globalAlpha=.84;d.drawImage(structure.canvas,0,0);
+      d.globalAlpha=s.room===29?1:.84;d.drawImage(structure.canvas,0,0);
       cached={revision,plate};crossingPlates.set(s.room,cached);
     }
     c.drawImage(cached.plate,0,screenTop,W,height);
@@ -1953,5 +2026,5 @@
   // Compatibility hooks for older callers. Decorative machinery was removed
   // deliberately; actual gates, devices, actors, and collision remain elsewhere.
   function removedDecoration(){}
-  root.DeepRelayEnvironment={version:28,ready,drawBackground,drawInteriorDetail,drawSolid,drawSupports,drawTerrain:drawSolid,drawCrane:removedDecoration,drawGantry:removedDecoration,drawSluice:removedDecoration,drawPumpDrive:removedDecoration,diagnostics:status,assets,roomFrames,viewport:{top:25,bottom:201}};
+  root.DeepRelayEnvironment={version:29,ready,drawBackground,drawInteriorDetail,drawSolid,drawSupports,drawTerrain:drawSolid,drawCrane:removedDecoration,drawGantry:removedDecoration,drawSluice:removedDecoration,drawPumpDrive:removedDecoration,diagnostics:status,assets,roomFrames,viewport:{top:25,bottom:201}};
 })(window);
