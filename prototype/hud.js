@@ -3,19 +3,12 @@
   'use strict';
   const ink='#09131f',edge='#7897b1',white='#e6eef2';
   const face='Consolas, "Courier New", monospace';
-  // Cartographic positions and abbreviated names. Core owns the connections and directions.
-  const rows=[
-    [20,22,23,24,25,14,15,16,17,18,19],
-    [null,21,null,0,3,4,5],
-    [26,27,28,1,2],
-    [null,null,6,7,null,8,9],
-    [null,null,null,null,null,null,10,null,11,12,13]
-  ];
-  const shortNames=['DOCK','APPROACH','DRAIN','RISE','GANTRY','CROWN','ACCESS','PUMPS',
-    'CONVEYOR','DEPOT','COILS','MOSS','BRIDGE','HEART','CANOPY','LANTERN','BRAMBLE',
-    'GLASSROOT','WATCH','ORCHARD','YARD','DISPATCH','VIADUCT','KILN','WEIGHTS','EXCHANGE','CUT','FOUNDRY','WELL'];
-  const nodes=rows.flatMap((row,y)=>row.flatMap((id,x)=>id===null?[]:[{id,x,y,label:shortNames[id]}]));
-  const nodeById=new Map(nodes.map(node=>[node.id,node]));
+  const core=root.DeepRelayCore||(typeof module==='object'&&module.exports?require('./core.js'):null);
+  const nodes=core.WORLD_ROOMS.map((room,id)=>({...room,id}));
+  const exterior=nodes.filter(n=>n.interiorOf==null);
+  const west=Math.min(...exterior.map(n=>n.x)), east=Math.max(...exterior.map(n=>n.x));
+  const top=Math.min(...exterior.map(n=>n.y)), bottom=Math.max(...exterior.map(n=>n.y));
+  const doors=nodes.map(n=>nodes.filter(child=>child.interiorOf===n.id));
   function model(s,C){
     const rover=s.mode==='rover',max=rover?(s.flags.chassis?8:6):4;
     return{health:Math.max(0,Math.min(max,s.hp[rover?'rover':'pilot'])),max,
@@ -26,7 +19,8 @@
   }
   function helpers(c){return{
     r(x,y,w,h,color){c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h);},
-    t(str,x,y,color=white,size=6){c.fillStyle=color;c.font=size+'px '+face;c.textBaseline='top';c.fillText(str,Math.round(x),Math.round(y));},
+    t(str,x,y,color=white,size=6,width){c.fillStyle=color;c.font=size+'px '+face;c.textBaseline='top';if(width)c.fillText(str,Math.round(x),Math.round(y),width);else c.fillText(str,Math.round(x),Math.round(y));},
+    center(str,x,y,color,size,width){c.save();c.textAlign='center';this.t(str,x,y,color,size,width);c.restore();},
     line(x,y,x2,y2,color){c.strokeStyle=color;c.lineWidth=1;c.beginPath();c.moveTo(x+.5,y+.5);c.lineTo(x2+.5,y2+.5);c.stroke();}
   };}
   function frame(h,x,y,w,height){h.r(x,y,w,height,edge);h.r(x+1,y+1,w-2,height-2,ink);h.r(x+2,y+2,w-4,1,'#23364a');}
@@ -56,11 +50,17 @@
     const x=315,width=62,step=width/strip.length,base=13;
     strip.forEach((room,index)=>{
       const left=x+index*step,current=room===s.room,seen=s.visited.includes(room);
-      h.r(left,base-1,Math.max(1,Math.floor(step)-1),3,current?'#c99560':seen?'#6899ac':'#384e5b');
+      const track=C.ZONES[nodes[room].zone].color;
+      h.r(left,base-1,Math.max(1,Math.floor(step)-1),3,current||seen?track:'#384e5b');
       for(const exit of roomExits(C,room)){
         if(strip.includes(exit.to))continue;
+        if(!exit.passage.dy){
+          const dir=Math.sign(exit.passage.dx),end=dir<0?left:left+step-2;
+          if(dir)arrow(h,end,base,dir,0,track);
+          continue;
+        }
         const at=Math.round(left+Math.max(0,Math.min(1,exit.point.x/C.W))*(step-2));
-        const sign=Math.sign(exit.passage.dy)||(exit.point.y<C.H/2?-1:1);
+        const sign=Math.sign(exit.passage.dy);
         h.line(at,base,at,base+sign*5,current?'#b3d6cd':'#506774');
         h.r(at-1,base+sign*5,3,2,current?'#b3d6cd':'#506774');
       }
@@ -70,64 +70,77 @@
       }
     });
   }
-  function chartPoint(room){
-    const n=nodeById.get(room);
-    return [19+n.x*34.5,58+n.y*21];
-  }
-  function chartPath(a,b){
-    const [ax,ay]=chartPoint(a),[bx,by]=chartPoint(b);
-    // Long shortcuts use separate lanes around station names.
-    if(a===2&&b===20)return [[ax,ay],[ax,ay-7],[3,ay-7],[3,by],[bx,by]];
-    if(a===0&&b===26)return [[ax,ay],[ax-18,ay],[ax-18,ay+6],[bx,ay+6],[bx,by]];
-    if(a===28&&b===0)return [[ax,ay],[ax,ay-9],[bx-7,ay-9],[bx-7,by]];
-    if(a===19&&b===11)return [[ax,ay],[381,ay],[381,by+9],[bx,by+9],[bx,by]];
-    if(ax===bx||ay===by)return [[ax,ay],[bx,by]];
-    const mid=Math.round((ay+by)/2);
-    return [[ax,ay],[ax,mid],[bx,mid],[bx,by]];
+  function chartPoint(n){
+    return [Math.round(18+348*(n.x-west)/Math.max(1,east-west)),
+      Math.round(63+78*(n.y-top)/Math.max(1,bottom-top))];
   }
   function arrow(h,x,y,dx,dy,color){
     h.line(x-3*dx-2*dy,y-3*dy+2*dx,x,y,color);
     h.line(x-3*dx+2*dy,y-3*dy-2*dx,x,y,color);
   }
-  function oneWayMark(h,path,color){
-    let length=0,segment;
-    for(let i=1;i<path.length;i++){
-      const [x,y]=path[i-1],[nx,ny]=path[i],span=Math.abs(nx-x)+Math.abs(ny-y);
-      if(span>length){length=span;segment=[x,y,nx,ny];}
-    }
-    if(!segment)return;
-    const [x,y,nx,ny]=segment;
-    arrow(h,Math.round((x+nx)/2),Math.round((y+ny)/2),Math.sign(nx-x),Math.sign(ny-y),color);
-  }
   function stationMark(h,x,y,foot,color){
     h.r(x,y,1,4,color);h.r(x+1,y,3,1,color);
-    if(foot)h.r(x+3,y+1,1,3,color);
+    if(foot){h.r(x+3,y+1,1,3,color);h.r(x-1,y+4,6,1,color);}
     else h.r(x+1,y+1,2,1,color);
+  }
+  function hatchPlan(h,s,C,outside){
+    if(!doors[outside].length)return;
+    const rooms=[nodes[outside],...doors[outside]];
+    h.r(6,51,137,26,'#12242e');
+    h.t('ON FOOT / '+C.NAMES[outside],11,53,'#a1c0c4',5.7,128);
+    const step=132/rooms.length,center=i=>8+(i+.5)*step;
+    const ids=rooms.map(n=>n.id);
+    for(const {a,b} of C.ROOM_LINKS){
+      const ai=ids.indexOf(a),bi=ids.indexOf(b);
+      if(ai>=0&&bi>=0){
+        const open=C.passageOpen(s,a,b)||C.passageOpen(s,b,a);
+        h.line(center(ai),68,center(bi),68,open?'#75a2a0':'#b77971');
+      }
+    }
+    rooms.forEach((n,i)=>{
+      const x=Math.round(center(i)),current=n.id===s.room,seen=s.visited.includes(n.id);
+      const width=Math.min(40,Math.floor(step)-6);
+      h.r(x-width/2,63,width,11,current?'#e6ba76':'#405968');
+      h.r(x-width/2+1,64,width-2,9,current?'#4c3929':'#142633');
+      h.center(i===0?'HATCH':n.label,x,65,current?'#ffe7bc':seen?'#d9e7e5':'#a8bac2',6,width-3);
+    });
   }
   function survey(h,s,C){
     const visited=new Set(s.visited),echoes=new Set(C.echoTargets(s).filter(t=>t.kind==='gate').map(t=>t.to));
-    const links=C.ROOM_LINKS.slice().sort((l,r)=>Number(l.a===s.room||l.b===s.room)-Number(r.a===s.room||r.b===s.room));
-    for(const {a,b} of links){
-      if(!C.passage(a,b)||!nodeById.has(a)||!nodeById.has(b))continue;
+    const outside=nodes[s.room].interiorOf??s.room;
+    for(const {a,b} of C.ROOM_LINKS){
+      if(nodes[a].interiorOf!=null||nodes[b].interiorOf!=null)continue;
+      const [x,y]=chartPoint(nodes[a]),[nx,ny]=chartPoint(nodes[b]);
       const active=(s.room===a||s.room===b)&&C.passage(s.room,s.room===a?b:a);
-      const open=active&&C.passageOpen(s,s.room,active.to);
-      const color=active?(open?'#dcad74':'#a76560'):visited.has(a)||visited.has(b)?'#547a88':'#2d424e';
-      const path=chartPath(a,b);
-      for(let i=1;i<path.length;i++)h.line(...path[i-1],...path[i],color);
-      if(!C.passage(b,a))oneWayMark(h,path,active?'#ffce85':'#829293');
+      const color=active?(C.passageOpen(s,s.room,active.to)?'#eac391':'#c2827f'):visited.has(a)||visited.has(b)?'#77939f':'#455d6b';
+      const route=C.passage(a,b);
+      if(x===nx&&route.style==='lift'&&route.kind!=='drop'){
+        h.line(x-1,y,nx-1,ny,color);h.line(x+1,y,nx+1,ny,color);
+      }else h.line(x,y,nx,ny,color);
+      if(!C.passage(b,a))arrow(h,(x+nx)/2,(y+ny)/2,Math.sign(nx-x),Math.sign(ny-y),color);
     }
-    for(const n of nodes){
-      const [x,y]=chartPoint(n.id),current=n.id===s.room,seen=visited.has(n.id),echo=echoes.has(n.id);
-      const rim=current?'#ffd18d':seen?'#82b4c3':echo?'#a4e4cc':'#415967';
-      h.r(x-14,y-5,29,11,rim);
-      h.r(x-13,y-4,27,9,current?'#513e2d':seen?'#1b3541':'#13232e');
-      const size=n.label.length>8?4.75:5.5;
-      h.t(n.label,x-n.label.length*size*.3,y-3,current?'#ffe6b4':seen?'#d4e8e5':'#91a9b4',size);
-      if(current)h.r(x-12+Math.round(24*roomFraction(s,C)),y+4,2,2,'#fff1bd');
-      if(seen&&(C.isInterior(n.id)||C.BEACONS[n.id])){
-        stationMark(h,x-12,y-8,C.isInterior(n.id),n.id===s.checkpoint?'#ffe0a4':'#9fc6be');
+    for(const n of exterior){
+      const [x,y]=chartPoint(n),current=n.id===outside,seen=visited.has(n.id);
+      const zone=C.ZONES[n.zone],rim=current?'#ffdaa0':seen?zone.color:echoes.has(n.id)?'#ade8d3':'#48606b';
+      h.r(x-12,y-5,25,12,rim);
+      h.r(x-11,y-4,23,10,current?'#503c29':seen?'#213541':'#13232d');
+      h.r(x-10,y-4,21,1,zone.color);
+      h.center(n.label,x,y-2,current?'#fff0cb':seen?'#e2efec':'#b3c3cb',6,22);
+      if(current){
+        const at=n.id===s.room?x-10+Math.round(20*roomFraction(s,C)):x;
+        h.r(at-1,y+5,3,2,'#fff3c0');
       }
+      if(doors[n.id].length)stationMark(h,x+7,y-9,true,'#a1c2c4');
+      if(seen&&C.BEACONS[n.id])stationMark(h,x-11,y-9,false,n.id===s.checkpoint?'#ffe0a4':'#9cb5b9');
     }
+    // The facility has no rooms beneath the western Sound Works. Use the
+    // open part of the chart for a key, clear of the shafts to the east.
+    Object.entries(C.ZONES).forEach(([key,zone],i)=>{
+      const x=8+(i%2)*57,y=105+Math.floor(i/2)*10;
+      h.r(x,y+1,4,4,zone.color);
+      h.t(zone.name.toUpperCase(),x+7,y,key===nodes[s.room].zone?'#ffdfa6':'#adc2c6',5.8,48);
+    });
+    hatchPlan(h,s,C,outside);
   }
   function exitLabel(exit){
     const p=exit.passage,side=p.dx<0?'WEST':'EAST';
@@ -168,9 +181,10 @@
       h.r(barX+width-1,15,1,5,m.ready?'#fff5be':'#d2ffed');
     }
     h.r(140,4,1,16,'#38515a');
-    h.t(C.NAMES[s.room],149,4,'#ede8d6',6.5);
-    const action=m.ready?(touch?'RELEASE':controller?'RELEASE Y':'RELEASE K'):m.charge>0?'CHARGING':m.rover?'ROVER':'PILOT';
-    h.t(action+'  /  '+m.visited.size+' OF '+m.count,149,15,m.ready?'#ade9d5':'#96aea8',5.5);
+    h.t(C.NAMES[s.room],149,4,'#ede8d6',6.5,82);
+    const zone=C.ZONES[nodes[s.room].zone];
+    const action=m.ready?(touch?'RELEASE':controller?'RELEASE Y':'RELEASE K'):m.charge>0?'CHARGING':zone.name.toUpperCase();
+    h.r(149,16,3,3,zone.color);h.t(action,155,15,m.ready?'#ade9d5':'#a1b7bb',5.8,78);
     // Show earned equipment only. A fired or collected upgrade has the same icon on the map.
     const fitted=[1,2,3].filter(i=>m.equipment[i]);
     fitted.forEach((id,i)=>icon(h,id,305-(fitted.length-i)*21,2,true));
@@ -203,22 +217,24 @@
   function drawMap(c,s,C,{controller=false,touch=false}={}){
     c.save();const h=helpers(c),m=model(s,C);
     h.r(0,25,384,176,'#08121cf9');h.r(0,25,384,24,'#10212c');
-    h.r(0,48,384,1,'#375260');h.r(9,32,2,11,'#ffc879');
-    h.t('COLONY SURVEY',15,28,'#91afba',5.5);h.t(C.NAMES[s.room],15,36,'#ffdfab',8);
+    const zone=C.ZONES[nodes[s.room].zone];
+    h.r(0,48,384,1,'#375260');h.r(9,30,2,14,zone.color);
+    h.t('COLONY SURVEY / '+zone.name.toUpperCase(),15,28,zone.color,5.8);
+    h.t(C.NAMES[s.room],15,36,'#ffdfab',8);
+    h.t('ACTIVE BEACON',156,28,'#91afba',5.5);
+    h.t(C.NAMES[s.checkpoint],156,37,'#d1e2df',6,100);
     h.t(m.visited.size+' / '+m.count+' ROOMS',263,30,'#c1d7db',6.5);
-    h.t('YARD '+(s.flags.yardPower?'ON':'OFF')+' / CANOPY RELAY '+(s.flags.canopyRelay?'ON':'OFF'),144,29,'#9cb8bc',5.5);
-    stationMark(h,144,40,false,'#b3ccbd');h.t('BEACON',151,39,'#b3ccbd',5.5);
-    stationMark(h,180,40,true,'#b3ccbd');h.t('ON FOOT',187,39,'#b3ccbd',5.5);
-    if(s.flags.echoLens){h.r(215,40,4,3,'#a4e4cc');h.t('ECHO',222,39,'#a4e4cc',5.5);}
     const progressWidth=106;
     h.r(263,41,progressWidth,2,'#354950');h.r(263,41,Math.round(progressWidth*m.visited.size/m.count),2,'#90c9bd');
     survey(h,s,C);
     h.r(0,154,384,1,'#324954');
     h.r(9,159,5,4,'#ffd18d');h.t('YOU',18,158,'#efd3a2',5.7);
-    h.r(42,159,5,4,'#82b4c3');h.t('SURVEYED',51,158,'#bbd8dd',5.7);
+    h.r(40,159,5,4,'#82b4c3');h.t('SURVEYED',49,158,'#bbd8dd',5.7);
     arrow(h,99,161,1,0,'#a0b3b9');h.t('ONE WAY',104,158,'#a0b3b9',5.7);
-    h.t('SIGNALS '+s.signals.length+'/'+C.SIGNALS.length,155,158,'#a1c4bd',5.7);
-    h.t('PUMPS '+(s.flags.drained?'ON':'OFF')+' / COIL '+(s.flags.pulseCoil?'ON':'--')+' / COOLING '+(s.flags.cooling?'ON':'--'),220,158,'#93aebd',5.7);
+    stationMark(h,148,159,true,'#a1c2c4');h.t('PILOT HATCH',157,158,'#b3ccbd',5.7);
+    stationMark(h,215,159,false,'#ffe0a4');h.t('BEACON',224,158,'#b3ccbd',5.7);
+    h.line(266,158,266,163,'#9bbbc2');h.line(268,158,268,163,'#9bbbc2');h.t('LIFT',274,158,'#b3ccbd',5.7);
+    if(s.flags.echoLens){h.r(312,159,5,4,'#a4e4cc');h.t('ECHO',321,158,'#a4e4cc',5.7);}
     h.r(0,168,384,33,'#11212c');h.r(0,168,384,1,'#405764');
     h.t('EXITS FROM '+C.NAMES[s.room],9,172,'#b0c9c9',6);
     h.t(touch?'TAP MAP TO CLOSE':controller?'VIEW TO CLOSE':'M TO CLOSE',touch?310:controller?322:332,172,'#ffc879',6);
@@ -227,11 +243,11 @@
       const x=9+index*column;
       if(index)h.r(x-4,182,1,15,'#35505b');
       const open=C.passageOpen(s,s.room,exit.to);
-      h.t((open?'':'SEALED / ')+exitLabel(exit),x,182,open?'#92acb7':'#dfa399',5.4);
-      h.t(C.NAMES[exit.to],x,189,'#f2dfba',6);
+      h.t((open?'':'SEALED / ')+exitLabel(exit),x,182,open?'#a7bdc5':'#dfa399',5.7,column-6);
+      h.t(C.NAMES[exit.to],x,189,'#f2dfba',6.5,column-6);
     });
     c.restore();
   }
-  const api={version:22,model,nodes,draw,drawMap};
+  const api={version:25,model,nodes,draw,drawMap};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.DeepRelayHUD=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -168,9 +168,9 @@
     if(s.room===1)return 'dock';
     if((s.room===5&&!s.flags.boss)||(s.room===9&&!s.flags.depotClear)||(s.room===13&&!s.flags.wardenClear))return 'boss';
     if(interior(s.room))return 'interior';
-    if(s.room>=26&&s.room<=28)return 'foundry';
+    if((s.room>=26&&s.room<=28)||s.room===30)return 'foundry';
     if(s.room>=20&&s.room<=25)return 'switchyard';
-    return s.room>=14?'canopy':'explore';
+    return C.WORLD_ROOMS[s.room].zone==='canopy'?'canopy':'explore';
   }
   function syncMusic(){
     const scene=sceneFor(state),paused=!!(state.paused||state.map||document.hidden);
@@ -545,6 +545,53 @@
     r(x+4,y-4,10,4,'#272d30');r(x+5,y-3,8,2,open?'#87d6c2':'#db9b62');
     text(label,x-3,y-13,open?palette.mint:palette.ochre,6);
   }
+  const liftStops=new Map();
+  for(const link of C.ROOM_LINKS){
+    if(link.style!=='lift'||link.kind==='drop')continue;
+    for(const [from,to] of [[link.a,link.b],[link.b,link.a]]){
+      const stops=liftStops.get(from)||[];
+      stops.push({to,color:C.ZONES[C.WORLD_ROOMS[link.b].zone].color});
+      liftStops.set(from,stops);
+    }
+  }
+  function drawLiftStops(s){
+    for(const {to,color} of liftStops.get(s.room)||[]){
+      const point=C.exitPoint(s.room,to),cx=Math.round(point.x),deck=Math.round(point.y)+13;
+      const open=C.passageOpen(s,s.room,to),down=C.passage(s.room,to).dy>0;
+      const west=cx<25,east=cx>C.W-25,button=west?' <':east?' >':' [E]';
+      const label=(down?'DOWN ':'UP ')+C.NAMES[to]+(open?button:' / LOCKED');
+      const paint=open?color:'#c08c72';
+      // Matching guide rails and a directional lamp remain visible behind the rover.
+      r(cx-15,deck-38,30,3,'#33494d');r(cx-12,deck-39,24,2,'#7c8e87');
+      for(const dx of [-12,10]){
+        r(cx+dx,deck-36,3,35,'#485b5c');r(cx+dx,deck-35,1,34,'#8b9a8d');
+        for(let y=deck-28;y<deck;y+=9)r(cx+dx-1,y,5,2,'#5d7470');
+      }
+      r(cx-16,deck-3,32,3,'#6e8079');r(cx-14,deck-2,28,1,color);
+      r(cx-5,deck-35,10,9,'#183139');
+      for(let i=0;i<3;i++)r(cx-1-i,deck-33+(down?2-i:i),2+i*2,1,paint);
+      const width=Math.ceil(controlText(label).length*3.6)+6;
+      const x=Math.max(2,Math.min(C.W-width-2,cx-Math.round(width/2)));
+      r(x,deck-50,width,9,'#182b2ee8');r(x,deck-50,2,8,paint);
+      text(label,x+4,deck-49,paint,6);
+    }
+  }
+  function crossingSign(s,cx){
+    const strip=C.ROUTE_STRIPS.find(rooms=>rooms.includes(s.room)),index=strip.indexOf(s.room);
+    if(index<1||index+1>=strip.length)return;
+    const y=C.FLOOR-37;
+    r(cx-1,y+6,3,31,'#485957');r(cx,y+6,1,31,'#8d9989');
+    for(const [row,dir] of [-1,1].entries()){
+      const zone=C.ZONES[C.WORLD_ROOMS[strip[index+dir]].zone];
+      const name=zone.name.toUpperCase();
+      const label=dir<0?'< '+name:name+' >';
+      const width=Math.ceil(label.length*3.6)+8;
+      const left=Math.round(cx-width/2),top=y+row*10;
+      r(left,top,width,9,'#203639');r(left,top,width,1,'#75847b');
+      r(dir<0?left:left+width-2,top+1,2,7,zone.color);
+      text(label,left+4,top+2,zone.color,6);
+    }
+  }
   function radioBox(x,y,lit,raised=false){
     const tipY=y-(raised?18:8);
     line(x+3,y-2,x,tipY,'#b4c6bd');r(x-1,tipY-1,3,2,lit?'#fff1b2':'#ceb485');
@@ -653,7 +700,7 @@
     if(s.room===20){
       beacon(42,146,s.checkpoint===20);
       dispatchDoor(yard.hatch,'DISPATCH [E]',true);
-      arrow('< DRAIN',6,170);arrow('VIADUCT >',322,170);
+      arrow('VIADUCT >',322,170);
     }else if(s.room===22){
       arrow('< THROAT',6,171);arrow('KILN >',339,171);
     }else if(s.room===23){
@@ -671,20 +718,7 @@
       const pivotX=b.x+b.w/2,pivotY=b.y+b.h-7,endX=pivotX+(live?6:-6);
       line(pivotX,pivotY,endX,pivotY-6,'#cdbf93');r(endX-2,pivotY-7,5,3,live?palette.mint:palette.ochre);
       text(live?'LINE LIVE':'POWER [E]',b.x-5,b.y-10,live?palette.mint:palette.ochre,6);
-      if(live)arrow('RISE >',340,170);
     }
-  }
-  function listeningDoor(b,label,open){
-    const cx=b.x+b.w/2,y=b.y;
-    r(b.x,y+3,b.w,b.h-3,'#283236');r(b.x+3,y,b.w-6,b.h,'#766451');
-    r(b.x+4,y+4,b.w-8,b.h-4,'#16262a');
-    for(let i=0;i<3;i++){
-      r(b.x+1+i*2,y+5-i*2,2,b.h-5+i*2,['#8f795d','#a28563','#766650'][i]);
-      r(b.x+b.w-3-i*2,y+5-i*2,2,b.h-5+i*2,['#5b564c','#81735c','#615747'][i]);
-    }
-    r(cx-5,y+1,10,3,'#413d37');r(cx-1,y-3,3,5,open?'#92d2bb':'#817461');
-    for(let x=b.x+7;x<b.x+b.w-6;x+=3)r(x,y+9,1,open?4:b.h-10,'#4e5c58');
-    r(b.x+3,y+b.h-2,b.w-6,2,'#91816a');text(label,b.x-6,y-11,open?'#b5e4cf':'#b49e7f',6);
   }
   function foundryGong(s){
     const b=C.SOUNDING.bell,ring=Math.max(0,s.bellFlash||0),cx=Math.round(b.x+b.w/2),cy=Math.round(b.y+b.h/2);
@@ -757,17 +791,18 @@
   }
   function soundingRooms(s){
     if(s.room===26){
-      beacon(42,146,s.checkpoint===26);
+      const marker=C.BEACONS[26];
+      beacon(marker.x,marker.y,s.checkpoint===26);
       const b=C.SOUNDING.track;
       for(const x of [b.x,b.x+b.w-2]){
         r(x,b.y-9,2,9,'#766558');r(x-1,b.y-10,4,3,'#c5a97c');r(x-1,b.y-9,1,2,'#6d665e');
       }
-      arrow('< DOCK',6,171);arrow('FOUNDRY >',331,171);
+      arrow('< FOUNDRY',6,161);arrow('ARCADE >',340,161);
     }else if(s.room===27){
       foundryGong(s);foundryWall(s);
-      if(s.flags.bellWall)arrow('WELL >',345,170);
+      if(s.flags.bellWall)arrow('< WELL',8,166);
     }else if(s.room===28){
-      lensStand(s);listeningDoor(C.SOUNDING.lift,s.flags.echoLens?'DOCK LIFT [E]':'DOCK LIFT',s.flags.echoLens);
+      lensStand(s);arrow('FOUNDRY >',329,162);
     }
   }
   function echoSurvey(s){
@@ -790,9 +825,9 @@
       text('LOWER WORKS',225,152,palette.ochre,6);text('v  DROP  v',228,162,palette.ochre,6);
       text(s.flags.magnet?'HOLD UP TO CLIMB':'MAGNETIC WHEELS REQUIRED',s.flags.magnet?250:222,40,s.flags.magnet?palette.mint:'#c39057',6);
       arrow('UPPER ROUTE >',325,29);
-      if(s.flags.drained){text('DRAIN INCLINE [E]',C.DRAIN_LIFT.x-20,143,palette.mint,6);if(s.p.climbing)text('JUMP TO KICK',267,80,palette.mint,6);}
+      if(s.p.climbing)text('JUMP TO KICK',267,80,palette.mint,6);
       dockReceiver(s);
-      listeningDoor(C.SOUNDING.entry,'LISTENING CUT [E]',true);
+      arrow('< BELLMOUTH',5,128);
     }
     if(s.room===1){
       approachPuddle(s);
@@ -800,12 +835,7 @@
       if(!s.flags.drained){text('PUMP GATE',307,93,'#ffd19b',6);}else{arrow('DRAIN CHANNEL >',280,171);text('PUMPS ONLINE',226,156,palette.mint,6);}
     }
     if(s.room===2){
-      // Dry return route; the original backdrop supplies its machinery detail.
-      arrow('DOCK LIFT >',318,151);arrow('< APPROACH',5,158);text('OPTIONAL: JUMP + UP',228,32,palette.ochre,6);
-      const gate=C.DEPOT_GATE||{x:110,y:158,w:28,h:26};
-      hatch(gate.x,gate.y,'DEPOT [E]');
-      const trackOpen=s.flags.drained&&s.flags.magnet;
-      dispatchDoor(C.YARD.entry,trackOpen?'YARD [E]':'FLOODED',trackOpen);
+      arrow('< APPROACH',5,158);arrow('SLUICE >',345,158);
       if(!s.flags.chassis){const item=C.CHASSIS||{x:300,y:48,w:12,h:12};r(item.x,item.y,item.w,item.h,'#694e38');r(item.x+2,item.y+2,item.w-4,item.h-4,palette.ochre);r(item.x+5,item.y+3,2,6,palette.white);r(item.x+3,item.y+5,6,2,palette.white);}
       else text('CHASSIS FITTED',267,48,palette.mint,6);
       if(!s.flags.drainCache){
@@ -818,11 +848,9 @@
     if(s.room===3){
       if (!s.p.climbing && s.p.x>145 && s.p.x<245) text('HOLD UP TO CLIMB',156,106,palette.ochre,6);
       arrow('< BACK TO DOCK',8,170);arrow('UPPER GANTRY >',313,91);
-      dispatchDoor(C.YARD.returnGate,s.flags.yardPower?'EXCHANGE [E]':'LINE OFF',s.flags.yardPower);
     }
     if(s.room===4){
       beacon(318,62,s.checkpoint===4);arrow('RELAY CROWN >',315,39);text('UP + RIGHT',149,115,palette.mint,6);
-      if(C.CANOPY_GATE)hatch(C.CANOPY_GATE.x,C.CANOPY_GATE.y,'CANOPY [E]');
     }
     if(s.room===5){
       if(s.flags.boss)text('SIGNAL RESTORED',255,91,palette.mint,6);
@@ -830,10 +858,7 @@
       if(guardian&&guardian.relay)crownRelay(guardian);
     }
     if(s.room===8){
-      // The optional industrial branch uses the source backdrop and actual terrain.
-      text('CONVEYOR GALLERY',124,35,'#b29b6a',7);arrow('< DRAIN CHANNEL',8,169,palette.ochre);arrow('RUSTLUNG DEPOT >',281,169,palette.ochre);
-      const gate=C.MOSS_GATE||{x:86,y:158,w:26,h:26};
-      hatch(gate.x,gate.y,'MOSSWORKS [E]');
+      text('CONVEYOR GALLERY',124,35,'#b29b6a',7);arrow('< SLUICE',8,169,palette.ochre);arrow('RUSTLUNG DEPOT >',281,169,palette.ochre);
     }
     if(s.room===9){
       text('RUSTLUNG / SLAG PRESS',120,35,'#c49a66',7);arrow('< CONVEYORS',7,170,palette.ochre);
@@ -844,12 +869,12 @@
         for(let y=152;y<182;y+=7)r(x,y,3,3,'#d5a361');
       }
       if(s.flags.depotClear)text('PRESS DISABLED',147,57,palette.mint,6);
+      arrow('FREIGHT >',340,128,palette.ochre);
     }
     if(s.room===11){
       beacon(44,146,s.checkpoint===11);text('MOSSWORKS BYPASS',173,45,'#b4cfa3',7);
       text('CLIMB THE STEEL FACE',164,88,'#c9d7b2',6);for(let y=126;y<177;y+=16)text('^',134,y,'#a4d1b1',8);
-      arrow('< CONVEYORS',6,175,'#b4cfa3');arrow('CONDENSER >',302,101,'#b4cfa3');
-      if(C.CANOPY_MOSS_GATE)hatch(C.CANOPY_MOSS_GATE.x,C.CANOPY_MOSS_GATE.y,s.flags.canopyRelay?'CANOPY [E]':'RELAY LOCK');
+      arrow('< FREIGHT',6,175,'#b4cfa3');arrow('CONDENSER >',302,101,'#b4cfa3');
     }
     if(s.room===12){
       text('CONDENSER BRIDGE',140,37,'#b5d9e7',7);arrow('< MOSSWORKS',6,172);arrow('COOLANT HEART >',287,172);
@@ -863,15 +888,19 @@
       hatch(b.x,b.y,s.flags.cooling?'COOLING ONLINE':s.flags.wardenClear?'COOLING [E]':'WARDEN LOCK');
     }
     if(s.room>=14&&s.room<=19){
-      if(s.room===14){beacon(44,146,s.checkpoint===14);arrow('< GANTRY',6,169);arrow('LANTERN >',313,169);}
+      if(s.room===14){beacon(44,146,s.checkpoint===14);arrow('LANTERN >',313,169);}
       if(s.room===15){arrow('< CANOPY',6,169);arrow('BRAMBLE >',309,169);}
       if(s.room===16){arrow('< LANTERN',6,169);arrow('GLASSROOT >',297,91);}
       if(s.room===17){beacon(44,146,s.checkpoint===17);text('JUMP THE BREAK',155,159,palette.ochre,6);arrow('< BRAMBLE',6,169);arrow('THORNWATCH >',292,169);}
       if(s.room===18){arrow('< GLASSROOT',6,169);arrow('ORCHARD >',310,169);}
-      if(s.room===19){const b=C.CANOPY_RELAY;hatch(b.x,b.y,s.flags.canopyRelay?'RELAY ONLINE':'RESTORE [E]');arrow('< THORNWATCH',6,169);arrow(s.flags.canopyRelay?'MOSSWORKS >':'RESTORE RELAY',294,128);}
+      if(s.room===19){const b=C.CANOPY_RELAY;hatch(b.x,b.y,s.flags.canopyRelay?'RELAY ONLINE':'RESTORE [E]');arrow('< THORNWATCH',6,169);}
     }
     if(s.room>=20&&s.room<=25)switchyard(s);
-    if(s.room>=26)soundingRooms(s);
+    if(s.room>=26&&s.room<=28)soundingRooms(s);
+    if(s.room===29)crossingSign(s,345);
+    if(s.room===30)crossingSign(s,60);
+    if(s.room===31)crossingSign(s,281);
+    drawLiftStops(s);
   }
   const interiorFloors = new Map();
   const deckPalettes = {
@@ -1386,7 +1415,7 @@
         const toX=s.p.x-navigation.cameraFrame(C,s).x,toY=s.p.y-renderViewY(s.room);
         ctx.globalAlpha=1;
         const car={...s.p,x:p.x+(toX-p.x)*ease,y:p.y+(toY-p.y)*ease,face:p.face};
-        if(crossing.route.kind==='return'){
+        if(crossing.route.style==='lift'&&crossing.route.kind!=='drop'){
           const half=car.w/2;
           drawIncline(p.x+half+frame.departing.x,p.y+car.h+frame.departing.y,
             toX+half+frame.arriving.x,toY+car.h+frame.arriving.y,car,progress);

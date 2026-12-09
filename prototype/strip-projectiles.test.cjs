@@ -22,20 +22,20 @@ test('a cannon shot reaches a patrol across the west seam before the rover cross
   assert.equal(landing.pickups[0].room,14);
 });
 
-test('a shell fired east keeps its position, speed and life when the rover follows',()=>{
+test('a shell fired west keeps its position, speed and life when the rover follows',()=>{
   const state=game.createGame();
-  game.enterRoom(state,26,game.W-60,game.GROUND_Y);
-  game.step(state,{fire:true,right:true});
+  game.enterRoom(state,26,24,game.GROUND_Y);
+  game.step(state,{fire:true,left:true});
   const [shell]=state.shots;
   assert.ok(shell);
   let expected=shell.x,clock=shell.life;
   for(let frame=0;frame<32;frame++){
-    game.step(state,{right:true});
+    game.step(state,{left:true});
     expected+=shell.vx/60;clock-=1/60;
     const cut=game.previewRoom(state,26),foundry=game.previewRoom(state,27);
     const owner=cut.shots.includes(shell)?26:27;
     assert.ok(game.previewRoom(state,owner).shots.includes(shell));
-    assert.ok(Math.abs(shell.x+(owner===27?game.W:0)-expected)<1e-7);
+    assert.ok(Math.abs(shell.x-(owner===27?game.W:0)-expected)<1e-7);
     assert.ok(Math.abs(shell.life-clock)<1e-7);
     assert.equal(Number(cut.shots.includes(shell))+Number(foundry.shots.includes(shell)),1);
   }
@@ -44,11 +44,11 @@ test('a shell fired east keeps its position, speed and life when the rover follo
 
 test('an enemy round catches the rover from the preceding room and recovers at its real beacon',()=>{
   const state=game.createGame();
-  game.enterRoom(state,26,game.W-26,game.GROUND_Y);
-  state.p.vx=105;state.hp.rover=1;
-  const bolt={x:game.W-46,y:game.FLOOR-10,w:5,h:5,vx:180,vy:0,life:2,enemy:true};
+  game.enterRoom(state,26,26-game.ROVER_W,game.GROUND_Y);
+  state.p.vx=-105;state.hp.rover=1;
+  const bolt={x:41,y:game.FLOOR-10,w:5,h:5,vx:-180,vy:0,life:2,enemy:true};
   state.shots=[bolt];
-  for(let frame=0;frame<60&&!state.deaths;frame++)game.step(state,{right:true});
+  for(let frame=0;frame<60&&!state.deaths;frame++)game.step(state,{left:true});
   assert.ok(state.visited.includes(27));
   assert.equal(state.deaths,1);
   assert.equal(state.room,state.checkpoint);

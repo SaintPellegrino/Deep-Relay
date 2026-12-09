@@ -14,9 +14,9 @@
     const index = strip.indexOf(state.room);
     const center = index * width + state.p.x + state.p.w / 2;
     let offset = center - width / 2;
-    if (strip[0] === 1) {
+    if (strip[0] === 1 && center < 1.5 * width) {
       // Keep the landing and both sides of the Dock shaft at the same screen x
-      // during the drop. Gradually recover centered framing down the drain.
+      // during the drop. Recover standard framing by the middle of Drain Channel.
       const shaftEdge = core.exitPoint(0, 1).x + core.ROVER_W / 2 + 4;
       offset = (center - shaftEdge) * width / (1.5 * width - shaftEdge);
     }

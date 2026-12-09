@@ -13,30 +13,53 @@
     'MOSSWORKS BYPASS','CONDENSER BRIDGE','COOLANT HEART','CANOPY LANDING','LANTERN SHAFT',
     'BRAMBLE RISER','GLASSROOT SPAN','THORNWATCH GALLERY','SIGNAL ORCHARD',
     'SWITCHYARD THROAT','DISPATCH BOOTH','SHUNT VIADUCT','ARC KILN','COUNTERWEIGHT RUN','NIGHT EXCHANGE',
-    'LISTENING CUT','BELL FOUNDRY','SOUNDING WELL'
+    'LISTENING CUT','BELL FOUNDRY','SOUNDING WELL','SLUICE MOUTH','BELLMOUTH ARCADE','FREIGHT LANDING'
   ];
   const ROOM_COUNT=NAMES.length;
-  // Each strip is one continuous run. The local collision coordinates repeat
-  // every W pixels so existing puzzles, encounter geometry and saves still fit.
-  const ROUTE_STRIPS=[[1,2],[8,9],[12,13],[14,15,16],[17,18,19],[20,22,23,24,25],[26,27,28]];
+  const ZONES={
+    dock:{name:'Service Dock',color:'#e5bc89'}, crown:{name:'Upper Relay',color:'#bacbea'},
+    pumps:{name:'Pumpworks',color:'#77ccda'}, depot:{name:'Rustlung Depot',color:'#ed9c73'},
+    moss:{name:'Mossworks',color:'#acc780'}, canopy:{name:'High Canopy',color:'#82c8a5'},
+    yard:{name:'Switchyard',color:'#c1a0d5'}, foundry:{name:'Sound Works',color:'#d4ad67'}
+  };
+  // IDs double as save keys. Cartography is independent of their original construction order.
+  const station=(x,y,zone,label)=>({x,y,zone,label});
+  const interior=(interiorOf,label)=>({interiorOf,label});
+  const WORLD_ROOMS=[
+    station(0,1,'dock','DOCK'), station(0,2,'pumps','APPROACH'), station(1,2,'pumps','DRAIN'),
+    station(1,1,'crown','RISE'), station(2,1,'crown','GANTRY'), station(3,1,'crown','CROWN'),
+    interior(1,'ACCESS'), interior(1,'PUMPS'),
+    station(3,2,'depot','CONVEYOR'), station(4,2,'depot','DEPOT'), interior(9,'COILS'),
+    station(6,2,'moss','BYPASS'), station(7,2,'moss','BRIDGE'), station(8,2,'moss','HEART'),
+    station(2,0,'canopy','LANDING'), station(3,0,'canopy','LANTERN'), station(4,0,'canopy','BRAMBLE'),
+    station(5,0,'canopy','GLASS'), station(6,0,'canopy','WATCH'), station(7,0,'canopy','ORCHARD'),
+    station(1,3,'yard','THROAT'), interior(20,'DISPATCH'),
+    station(2,3,'yard','VIADUCT'), station(3,3,'yard','KILN'), station(4,3,'yard','WEIGHTS'), station(5,3,'yard','EXCHANGE'),
+    station(-2,1,'foundry','CUT'), station(-3,1,'foundry','FOUNDRY'), station(-4,1,'foundry','WELL'),
+    station(2,2,'pumps','SLUICE'), station(-1,1,'foundry','ARCADE'), station(5,2,'depot','FREIGHT')
+  ];
+  for(const room of WORLD_ROOMS){
+    if(room.interiorOf===undefined)continue;
+    const {x,y,zone}=WORLD_ROOMS[room.interiorOf];
+    Object.assign(room,{x,y,zone});
+  }
+  const ROUTE_STRIPS=[[28,27,26,30,0],[1,2,29,8,9,31,11],[12,13],[14,15,16],[17,18,19],[20,22,23,24,25]];
   const roadRules={
     1:['gate',s=>s.flags.drained],12:['jump'],15:['combat',s=>s.defeated.includes('lantern-turret')],
     17:['jump'],18:['combat',s=>CANOPY_RELAY_REQUIRED.slice(1).every(id=>s.defeated.includes(id))],
-    23:['coupler',s=>s.flags.yardCoupler],24:['jump'],27:['bell-wall',s=>s.flags.bellWall]
+    23:['coupler',s=>s.flags.yardCoupler],24:['jump'],28:['bell-wall',s=>s.flags.bellWall]
   };
   const magnetReady=s=>s.flags.magnet&&s.flags.drained;
   function link(a,b,kind,style,dx,dy,open,oneWay=false){return {a,b,kind,style,dx,dy,open,oneWay};}
   const ROOM_LINKS=[
-    link(0,1,'drop','lift',0,1,null,true), link(2,0,'return','lift',0,-1,s=>s.flags.drained),
+    link(0,1,'drop','lift',0,1,null,true), link(2,3,'return','lift',0,-1,magnetReady),
     link(0,3,'magnet','ledge',1,0,magnetReady), link(3,4,'magnet','ledge',1,0,magnetReady),
     link(4,5,'magnet','ledge',1,0,magnetReady), link(1,6,'hatch','hatch',0,1),
     link(6,7,'hatch','hatch',1,0,s=>s.flags.accessClear||s.flags.drained),
-    link(2,8,'gate','gate',0,1,s=>s.flags.drained), link(9,10,'hatch','hatch',0,1,s=>s.flags.depotClear),
-    link(8,11,'gate','gate',0,1,magnetReady), link(11,12,'magnet','ledge',1,0,magnetReady),
+    link(9,10,'hatch','hatch',0,1,s=>s.flags.depotClear), link(11,12,'magnet','ledge',1,0,magnetReady),
     link(4,14,'gate','lift',0,-1,magnetReady), link(16,17,'magnet','ledge',1,0,magnetReady),
-    link(19,11,'relay','gate',0,1,s=>s.flags.canopyRelay), link(2,20,'gate','gate',0,-1,magnetReady),
-    link(20,21,'hatch','hatch',0,1), link(25,3,'yard-power','gate',0,1,s=>s.flags.yardPower),
-    link(0,26,'gate','gate',0,1), link(28,0,'echo-lift','lift',0,-1,s=>s.flags.echoLens,true)
+    link(19,12,'relay','lift',0,1,s=>s.flags.canopyRelay), link(2,20,'yard','lift',0,1,magnetReady),
+    link(20,21,'hatch','hatch',0,1), link(25,31,'yard-power','lift',0,-1,s=>s.flags.yardPower)
   ];
   const westRoom=[],eastRoom=[],passages=new Map();
   for(const strip of ROUTE_STRIPS)for(let i=1;i<strip.length;i++){
@@ -55,7 +78,7 @@
     const route=passage(from,to);
     return !!route&&(!route.open||route.open(s));
   }
-  const isInterior=room=>room===6||room===7||room===10||room===21;
+  const isInterior=room=>WORLD_ROOMS[room]?.interiorOf!==undefined;
   const HATCH={x:166,y:160,w:24,h:24};
   const APPROACH_PUDDLE={left:226,right:318,warning:0.45,afterglow:0.25};
   const CONSOLE={x:318,y:58,w:20,h:24};
@@ -64,7 +87,8 @@
   const CHASSIS={x:300,y:48,w:12,h:12};
   const DRAIN_CACHE={x:100,y:68,w:12,h:12};
   const DEPOT_GATE={x:110,y:158,w:28,h:26};
-  const DRAIN_LIFT={x:190,y:158,w:26,h:26};
+  const DRAIN_LIFT={x:286,y:158,w:26,h:26};
+  const RISE_LIFT={x:82,y:158,w:26,h:26};
   const DEPOT_HATCH={x:318,y:160,w:24,h:24};
   const COIL_NODES=[{id:'west',x:68,y:142,w:18,h:18},{id:'north',x:170,y:58,w:18,h:18},{id:'east',x:300,y:142,w:18,h:18}];
   const COIL_CONSOLE={x:184,y:104,w:24,h:24};
@@ -79,18 +103,18 @@
   const COOLING_CONSOLE={x:326,y:154,w:22,h:30};
   const CONDENSER_GAP={x:168,y:FLOOR,w:64,h:32};
   const CANOPY_GATE={x:250,y:70,w:26,h:26};
-  const CANOPY_MOSS_GATE={x:8,y:158,w:24,h:26};
+  const CANOPY_MOSS_GATE={x:84,y:158,w:24,h:26};
   const CANOPY_RELAY={x:278,y:152,w:24,h:32};
   const CANOPY_GAP={x:160,y:FLOOR,w:72,h:32};
   const SOUNDING={
-    entry:{x:96,y:158,w:24,h:26},track:{x:114,y:122,w:166,h:9,metal:true},
-    bell:{x:282,y:149,w:16,h:20},wall:{x:323,y:84,w:20,h:100},
-    lens:{x:251,y:149,w:26,h:35},lift:{x:329,y:150,w:28,h:34}
+    track:{x:104,y:122,w:166,h:9,metal:true},
+    bell:{x:86,y:149,w:16,h:20},wall:{x:41,y:84,w:20,h:100},
+    lens:{x:107,y:149,w:26,h:35},abutment:{x:0,y:72,w:20,h:FLOOR-72}
   };
   const YARD={
-    entry:{x:180,y:158,w:24,h:26}, hatch:{x:180,y:160,w:24,h:24},
+    entry:{x:78,y:158,w:24,h:26}, hatch:{x:180,y:160,w:24,h:24},
     rack:{x:299,y:58,w:22,h:24}, emitter:{x:104,y:76}, coupler:{x:244,y:143,w:16,h:24},
-    exchange:{x:288,y:153,w:22,h:31}, returnGate:{x:82,y:158,w:24,h:26}, gap:{x:170,y:FLOOR,w:54,h:32},
+    exchange:{x:288,y:153,w:22,h:31}, returnGate:{x:172,y:158,w:24,h:26}, gap:{x:170,y:FLOOR,w:54,h:32},
     cabinets:[{x:100,y:64,w:74,h:22},{x:112,y:135,w:88,h:20},{x:233,y:112,w:74,h:20}]
   };
   const CANOPY_RELAY_REQUIRED=['lantern-turret','thornwatch-left-turret','thornwatch-right-turret','thornwatch-beetle'];
@@ -151,8 +175,9 @@
   const CHECKPOINTS={0:{x:48,y:GROUND_Y},1:{x:110,y:GROUND_Y},4:{x:266,y:96-ROVER_H},9:{x:100,y:GROUND_Y},11:{x:44,y:GROUND_Y},14:{x:44,y:GROUND_Y},17:{x:44,y:GROUND_Y}};
   const BEACONS={0:{x:33,y:144,w:12,h:40},1:{x:106,y:146,w:10,h:38},4:{x:318,y:60,w:6,h:36},9:{x:100,y:146,w:10,h:38},11:{x:44,y:146,w:10,h:38},14:{x:44,y:146,w:10,h:38},17:{x:44,y:146,w:10,h:38}};
   for(const room of [20,24,26]){
-    CHECKPOINTS[room]={x:42,y:GROUND_Y};
-    BEACONS[room]={x:42,y:146,w:10,h:38};
+    const x=room===26?W-ROVER_W-42:42;
+    CHECKPOINTS[room]={x,y:GROUND_Y};
+    BEACONS[room]={x,y:146,w:10,h:38};
   }
   const overlap=(a,b)=>a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
   const near=(a,b,d=34)=>Math.hypot(a.x+a.w/2-b.x-b.w/2,a.y+a.h/2-b.y-b.h/2)<d;
@@ -185,13 +210,13 @@
     if(room===24)list=[{id:'counterweight-skimmer',kind:'skimmer',x:288,y:97,baseX:288,baseY:97,w:24,h:14,hp:4,t:0,phase:'float'}];
     if(room===26||room===27&&!s.flags.bellWall){
       const elevated=room===26,feet=elevated?SOUNDING.track.y:FLOOR;
-      list=[{id:elevated?'cut-bellback':'foundry-bellback',kind:'bellback',x:elevated?184:167,y:feet-13,
-        w:32,h:13,hp:1,feet,face:-1,phase:'listen',phaseTime:0,targetX:null,alarm:false,t:0}];
+      list=[{id:elevated?'cut-bellback':'foundry-bellback',kind:'bellback',x:elevated?168:185,y:feet-13,
+        w:32,h:13,hp:1,feet,face:1,phase:'listen',phaseTime:0,targetX:null,alarm:false,t:0}];
     }
     return list.filter(e=>!s.defeated.includes(e.id));
   }
   function createGame(){
-    const s={version:VERSION,mode:'rover',room:0,p:actor('rover'),parked:null,outside:null,flags:{magnet:false,drained:false,boss:false,chassis:false,accessClear:false,depotClear:false,pulseCoil:false,wardenClear:false,cooling:false,canopyRelay:false},coilSequence:0,hp:{rover:6,pilot:4},enemies:[],shots:[],pickups:[],signals:[],charge:0,charging:false,events:[],t:0,shootCooldown:0,paused:false,map:false,won:false,deaths:0,message:'Right to the lower works. For Listening Cut, take the brass gate [E] before the first block.',messageTime:8,checkpoint:0,visited:[0],defeated:[]};
+    const s={version:VERSION,mode:'rover',room:0,p:actor('rover'),parked:null,outside:null,flags:{magnet:false,drained:false,boss:false,chassis:false,accessClear:false,depotClear:false,pulseCoil:false,wardenClear:false,cooling:false,canopyRelay:false},coilSequence:0,hp:{rover:6,pilot:4},enemies:[],shots:[],pickups:[],signals:[],charge:0,charging:false,events:[],t:0,shootCooldown:0,paused:false,map:false,won:false,deaths:0,message:'The open shaft to the right drops to the pumps. The bell line runs west through the arcade.',messageTime:8,checkpoint:0,visited:[0],defeated:[]};
     s.flags.dockAnswered=false;s.flags.dockRecorder=false;s.flags.drainCache=false;
     s.flags.repeater=false;s.flags.yardCoupler=false;s.flags.yardPower=false;s.repeater=null;s.arc=null;
     s.flags.bellWall=false;s.flags.echoLens=false;s.bellFlash=0;
@@ -226,7 +251,13 @@
     if(s.room===23&&!s.flags.yardCoupler)blocks.push({x:342,y:92,w:16,h:92});
     if(s.room===25&&!s.flags.yardPower)blocks.push({x:350,y:92,w:16,h:92});
     if(s.room===26)blocks.push(SOUNDING.track);
+    // The main road stays at grade. These short service decks offer a second line
+    // over the water outlet, bell trolley and freight bay without blocking a return.
+    if(s.room===29)blocks.push({x:58,y:142,w:44,h:7},{x:129,y:118,w:103,h:8},{x:252,y:136,w:58,h:7});
+    if(s.room===30)blocks.push({x:94,y:138,w:61,h:7},{x:173,y:116,w:80,h:8,metal:true});
+    if(s.room===31)blocks.push({x:49,y:137,w:66,h:9,metal:true},{x:258,y:133,w:76,h:8});
     if(s.room===27&&!s.flags.bellWall)blocks.push(SOUNDING.wall);
+    if(s.room===28)blocks.push(SOUNDING.abutment);
     return blocks;
   }
   function shift(s,axis,delta,blocks){
@@ -284,40 +315,43 @@
     if(!s.visited.includes(room))s.visited.push(room);
     s.events.push({type:'room',from,room});
     if(room===1){activateBeacon(s,1);say(s,s.flags.magnet?'The sump is drained. Drive right into Drain Channel.':'Cyan hatch: exit rover [E], then enter on foot [E].',7);}
-    if(room===2)say(s,'Dock lift at the east end. Depot and Switchyard gates [E] on the channel floor.',6);
+    if(room===2)say(s,'Drain junction. West lift descends to the yard. East lift climbs to Magnetic Rise. The sluice is straight ahead.',7);
     if(room===0&&s.flags.magnet){
       s.receiver.dockFlash=0.5;
       say(s,s.flags.dockAnswered?'The grate glows beside the striped wall.':'The receiver wakes. Try a short burst.',6);
     }
-    if(room===3)say(s,'Magnetic Rise. Hold UP against striped steel; crest to the right.',6);
+    if(room===3)say(s,'Dock to the west. The lift drops to the drain. Climb the striped wall [UP] for Upper Gantry.',7);
     if(room===4)say(s,'Upper Gantry. Climb to the beacon; optional Canopy gate [E] on the ledge.',7);
     if(room===5&&!s.flags.boss)say(s,'The Crown answers. Climb the striped steel. Watch the overhead relay.',7);
     if(room===6)say(s,s.flags.accessClear?'Service passage clear. Upper-right door leads to Pump Control.':'Face a target. Hold Fire to strafe. Clear the room to open the upper-right door.',8);
     if(room===7)say(s,'Pump Control. Use the upper-right console [E].',6);
-    if(room===8)say(s,'Conveyor Gallery. Depot right; Mossworks gate [E] beneath the first belt.',7);
+    if(room===8)say(s,'Follow the conveyor east to the depot, or west along the water main to Sluice Mouth.',7);
     if(room===9)say(s,s.flags.depotClear?'Depot secure. Cyan hatch leads to the Coil Chamber [E].':'The ram locks its direction. Jump past it, then turn on the exposed rear.',7);
     if(room===10){
       s.coilTraceStartedAt=s.t;s.coilFaultUntil=0;
       say(s,s.flags.pulseCoil?'Pulse Coil installed. Lower-left hatch returns to the depot.':'A pulse is moving through the floor cables. Latch the relays with [E].',8);
     }
-    if(room===11){activateBeacon(s,11);say(s,'Mossworks beacon secured. Hold UP against the striped wall; follow its upper ledge.',7);}
-    if(room===12)say(s,'Condenser Bridge: broken span ahead. Jump the gap [SPACE]; the Heart is right.',7);
+    if(room===11){activateBeacon(s,11);say(s,'Freight line to the west. Hold UP at the striped wall and follow its ledge east to the bridge.',7);}
+    if(room===12)say(s,'The Orchard lift stands on the west bank. Jump the broken span [SPACE] for Coolant Heart.',7);
     if(room===13)say(s,s.flags.cooling?'Cooling Jacket online. Return left across the broken span.':s.flags.wardenClear?'Warden silent. Install the Cooling Jacket at the right console [E].':'Jump low pulses. Release a charged shot into the open vent to interrupt the high volley.',8);
     if(room===14){activateBeacon(s,14);say(s,'Canopy beacon secured. Jump the low root [SPACE]. Lantern Shaft is right; Gantry is left.',8);}
     if(room===15)say(s,s.defeated.includes('lantern-turret')?'Lantern shutter open. Bramble Riser is right.':'Hold UP and fire to silence the ceiling clamp. Its downward flash warns a shot.',8);
     if(room===16)say(s,'Bramble Riser. Hold UP at the striped trunk; crest right onto Glassroot Span.',8);
     if(room===17){activateBeacon(s,17);say(s,'Glassroot beacon secured. Jump the broken span [SPACE] in either direction.',7);}
     if(room===18)say(s,'Thornwatch: clear the ground patrol, aim UP beneath both clamps, then cross the root.',8);
-    if(room===19)say(s,s.flags.canopyRelay?'Canopy relay online. The open right passage loops to Mossworks.':'Signal Orchard. Use the relay [E] after silencing the Lantern and Thornwatch interlocks.',8);
+    if(room===19)say(s,s.flags.canopyRelay?'The east lift descends to Condenser Bridge.':'Signal Orchard. Use the relay [E] after silencing the Lantern and Thornwatch interlocks.',8);
     if(room===20){activateBeacon(s,20);say(s,s.flags.repeater?'Dispatch closed your ticket. Shunt Viaduct is right.':'Dispatch left a repeater in the booth. Park by the hatch and enter on foot [E].',7);}
     if(room===21)say(s,s.flags.repeater?'Repeater fitted. Lower-left hatch returns to your rover.':'A handset is blinking on the northeast rack. Take it [E].',7);
     if(room===22)say(s,'Patrol under the viaduct. Jump onto the striped column and hold UP to take the high road.',7);
     if(room===23)say(s,s.flags.yardCoupler?'Coupler blown. The right shutter is open.':s.flags.repeater?'Plant the repeater [Q] under the striped coupler. Drive clear before the clamp fires.':'The clamp listens for a repeater. Check the Dispatch Booth two rooms west.',8);
     if(room===24){activateBeacon(s,24);say(s,'Counterweight span is out. Drop a decoy to draw the skimmer, then jump the gap.',7);}
-    if(room===25)say(s,s.flags.yardPower?'Exchange online. Right passage leads to Magnetic Rise.':'Power came back with the coupler. Throw the exchange lever [E].',7);
-    if(room===26){activateBeacon(s,26);say(s,'A bellback sleeps on the rail. Fire beneath it and watch which way it runs. Foundry right.',8);}
-    if(room===27)say(s,s.flags.bellWall?'The cracked wall is down. Sounding Well is east.':'It listens for your gun. From here, shoot the bronze gong beyond the sleeping bellback.',8);
-    if(room===28)say(s,s.flags.echoLens?'The lift on the right returns to Service Dock [E].':'A survey lens hangs in the well. Fit it to the rover [E].',7);
+    if(room===25)say(s,s.flags.yardPower?'East lift online. Freight Landing is one level up.':'Power came back with the coupler. Throw the exchange lever [E].',7);
+    if(room===26){activateBeacon(s,26);say(s,'A bellback sleeps on the rail. Fire beneath it and watch which way it runs. The foundry lies west.',8);}
+    if(room===27)say(s,s.flags.bellWall?'The breach opens west into Sounding Well.':'Shoot the bronze gong west of the sleeping bellback.',7);
+    if(room===28)say(s,s.flags.echoLens?'Follow the bell line east to return to the dock.':'A survey lens hangs in the well. Fit it to the rover [E].',7);
+    if(room===29)say(s,'The water main runs through this sluice. West for the pumps, east for the conveyor.',6);
+    if(room===30)say(s,'Follow the arcades west to Listening Cut. Service Dock lies east.',6);
+    if(room===31)say(s,'The freight platform overlooks the switchyard. Depot to the west, Mossworks to the east.',7);
     return s;
   }
   function leaveVault(s){
@@ -329,6 +363,30 @@
     const y=s.parked?s.parked.y+s.parked.h-16:outside.y;
     enterRoom(s,outside.room,x,y,'pilot');s.outside=null;
     say(s,'Back outside. Board your parked rover [E].',5);
+  }
+  function liftAt(s){
+    for(const edge of ROOM_LINKS){
+      if(edge.style!=='lift'||edge.kind==='drop'||(edge.a!==s.room&&edge.b!==s.room))continue;
+      const to=edge.a===s.room?edge.b:edge.a;
+      const landing=exitPoint(s.room,to);
+      if(landing&&Math.hypot(s.p.x+s.p.w/2-landing.x,s.p.y+s.p.h/2-landing.y)<27)return passage(s.room,to);
+    }
+    return null;
+  }
+  function boardLift(s){
+    const lift=liftAt(s);
+    if(!lift)return false;
+    if(!passageOpen(s,s.room,lift.to)){
+      if(lift.kind==='yard-power')say(s,'Freight lift offline. Power the Night Exchange.');
+      else if(lift.kind==='relay')say(s,'Orchard lift offline. Restore the Canopy relay.');
+      else say(s,'Lift offline. Restore power at Pump Control.');
+      return true;
+    }
+    const arrival=exitPoint(lift.to,s.room);
+    const x=Math.max(4,Math.min(W-ROVER_W-4,arrival.x-ROVER_W/2));
+    const y=lift.to===4?CANOPY_GATE.y+CANOPY_GATE.h-ROVER_H:GROUND_Y;
+    enterRoom(s,lift.to,x,y);
+    return true;
   }
   function interact(s){
     const p=s.p;
@@ -408,69 +466,36 @@
       }
       if(s.parked&&near(p,s.parked,46)){
         const parked=s.parked;s.parked=null;s.mode='rover';s.p=actor('rover',parked.x,parked.y);
-        s.events.push({type:'board'});say(s,s.room===9?'Rover online. Left through the gallery returns to Drain Channel.':s.room===0&&s.flags.magnet?'Rover online. Climb the striped wall to reach the upper route.':s.flags.magnet?'Rover online. Take the drained route right to Dock.':'Rover online.');
+        s.events.push({type:'board'});say(s,s.room===1&&s.flags.drained?'Rover online. Follow the channel right to the lift junction.':'Rover online.');
       }
       return;
     }
     if(!p.grounded){say(s,'Park on solid ground before exiting.');return;}
-    if(s.room===0&&near(p,SOUNDING.entry,22)){
-      enterRoom(s,26,16,GROUND_Y);return;
-    }
-    if(s.room===0&&s.flags.drained&&near(p,DRAIN_LIFT,22)){
-      enterRoom(s,2,W-ROVER_W-6,GROUND_Y);s.p.face=-1;s.p.aimX=-1;return;
-    }
+    if(boardLift(s))return;
     if(s.room===27&&near(p,SOUNDING.bell,34)){ringBell(s);return;}
     if(s.room===28&&near(p,SOUNDING.lens,32)){
       if(!s.flags.echoLens&&s.flags.bellWall){
         s.flags.echoLens=true;s.hp.rover=maxHealth(s);
-        s.events.push({type:'upgrade',id:'echo-lens',x:264,y:157});
-        say(s,'ECHO LENS fitted. Watch for echoes at unexplored gates and missing caches. Lift right.',9);
-      }else say(s,'The lift at the east wall returns to Service Dock.',5);
+        const lens=SOUNDING.lens;
+        s.events.push({type:'upgrade',id:'echo-lens',x:lens.x+lens.w/2,y:lens.y+8});
+        say(s,'ECHO LENS fitted. Watch for echoes at unexplored exits and caches. The Dock is back east.',9);
+      }else say(s,'Follow the bell rail east to Service Dock.',5);
       return;
-    }
-    if(s.room===28&&near(p,SOUNDING.lift,28)){
-      if(!s.flags.echoLens){say(s,'Fit the lens at the well first [E].');return;}
-      enterRoom(s,0,85,GROUND_Y);activateBeacon(s,0);
-      say(s,'Back at Service Dock. Your lens picks up the lower shaft.',6);return;
-    }
-    if(s.room===2&&near(p,YARD.entry,30)){
-      if(!s.flags.drained||!s.flags.magnet){say(s,'Switchyard track is flooded. Restart the pumps.');return;}
-      enterRoom(s,20,20,GROUND_Y);return;
-    }
-    if(s.room===3&&near(p,YARD.returnGate,30)){
-      if(!s.flags.yardPower){say(s,'Switchyard shutter locked. Turn on the Night Exchange from Drain Channel.');return;}
-      enterRoom(s,25,W-ROVER_W-4,GROUND_Y);return;
     }
     if(s.room===25&&near(p,YARD.exchange,35)){
       if(!s.flags.yardCoupler){say(s,'Break the Arc Kiln coupler to power the exchange.');return;}
       if(!s.flags.yardPower){
         s.flags.yardPower=true;s.hp.rover=maxHealth(s);s.hp.pilot=4;
         s.events.push({type:'upgrade',id:'yard-power',x:YARD.exchange.x+11,y:YARD.exchange.y+15});
-        say(s,'NIGHT EXCHANGE online. Hull repaired. Six-second decoy boosted to ten. Magnetic Rise is right.',9);
-      }else say(s,'Exchange online. Magnetic Rise is right.');
+        say(s,'NIGHT EXCHANGE online. Decoy boosted to ten seconds. The east lift now serves Freight Landing.',9);
+      }else say(s,'Exchange online. Take the east lift to Freight Landing.');
       return;
-    }
-    if(s.room===4&&near(p,CANOPY_GATE,31)){
-      if(!s.flags.magnet||!s.flags.drained){say(s,'The Canopy lift needs restored pumps and magnetic wheels.');return;}
-      enterRoom(s,14,24,GROUND_Y);return;
-    }
-    if(s.room===11&&near(p,CANOPY_MOSS_GATE,31)){
-      if(!s.flags.canopyRelay){say(s,'Canopy shutter offline. Restore its relay from the Upper Gantry route.');return;}
-      enterRoom(s,19,W-ROVER_W-4,GROUND_Y);return;
     }
     if(s.room===19&&near(p,CANOPY_RELAY,35)){
       if(!canopyReady(s)){say(s,'Relay interlock: silence the Lantern clamp and the Thornwatch patrol first.');return;}
-      if(!s.flags.canopyRelay){s.flags.canopyRelay=true;s.hp.rover=maxHealth(s);s.hp.pilot=4;s.events.push({type:'upgrade',id:'canopy-relay',x:CANOPY_RELAY.x+CANOPY_RELAY.w/2,y:CANOPY_RELAY.y+CANOPY_RELAY.h/2});say(s,'CANOPY RELAY online. Hull repaired. Right passage now loops to Mossworks and back.',9);}
-      else say(s,'Canopy shortcut online. Mossworks is right; the Gantry route is left.');
+      if(!s.flags.canopyRelay){s.flags.canopyRelay=true;s.hp.rover=maxHealth(s);s.hp.pilot=4;s.events.push({type:'upgrade',id:'canopy-relay',x:CANOPY_RELAY.x+CANOPY_RELAY.w/2,y:CANOPY_RELAY.y+CANOPY_RELAY.h/2});say(s,'CANOPY RELAY online. Hull repaired. The east lift now descends to Condenser Bridge.',9);}
+      else say(s,'Take the east lift down to Condenser Bridge, or follow the canopy west.');
       return;
-    }
-    if(s.room===2&&near(p,DEPOT_GATE,32)){
-      if(!s.flags.drained){say(s,'Depot access needs the restored pumps.');return;}
-      enterRoom(s,8,24,GROUND_Y);return;
-    }
-    if(s.room===8&&near(p,MOSS_GATE,32)){
-      if(!s.flags.magnet||!s.flags.drained){say(s,'Mossworks access requires restored pumps and magnetic wheels.');return;}
-      enterRoom(s,11,24,GROUND_Y);return;
     }
     if(s.room===13&&near(p,COOLING_CONSOLE,34)){
       if(!s.flags.wardenClear){say(s,'Cooling console sealed. Silence the Condenser Warden first.');return;}
@@ -652,10 +677,11 @@
       const stop=Math.max(min,Math.min(max,e.targetX-e.w/2+e.face*55));
       const next=e.x+e.face*218*dt;
       e.x=e.face>0?Math.min(stop,next):Math.max(stop,next);
-      const smash=!raised&&!s.flags.bellWall&&e.face>0&&e.x+e.w>=SOUNDING.wall.x;
+      const wallFace=SOUNDING.wall.x+SOUNDING.wall.w;
+      const smash=!raised&&!s.flags.bellWall&&e.face<0&&e.x<=wallFace;
       if(smash){
-        e.x=SOUNDING.wall.x-e.w;s.flags.bellWall=true;
-        s.events.push({type:'bell-break',x:SOUNDING.wall.x+6,y:FLOOR-16});
+        e.x=wallFace;s.flags.bellWall=true;
+        s.events.push({type:'bell-break',x:wallFace-4,y:FLOOR-16});
         say(s,'The bellback broke the casting. Sounding Well is through the breach.',6);
       }
       if(smash||e.x===stop){e.phase='stun';e.phaseTime=0;e.alarm=false;e.h=13;e.y=e.feet-e.h;}
@@ -952,18 +978,17 @@
   // wheel height at the lip, including when approaching from below a ledge.
   const westExits={
     3:{to:0,x:W-ROVER_W-4,y:56-ROVER_H},4:{to:3,x:W-ROVER_W-4,y:104-ROVER_H},
-    5:{to:4,x:W-ROVER_W-4,y:96-ROVER_H},8:{to:2,door:DEPOT_GATE},11:{to:8,door:MOSS_GATE},
-    12:{to:11,x:W-ROVER_W-4,y:112-ROVER_H},14:{to:4,door:CANOPY_GATE,y:96-ROVER_H},
-    17:{to:16,x:W-ROVER_W-4,y:108-ROVER_H},20:{to:2,door:YARD.entry},
-    26:{to:0,door:SOUNDING.entry,beacon:true}
+    5:{to:4,x:W-ROVER_W-4,y:96-ROVER_H},
+    12:{to:11,x:W-ROVER_W-4,y:112-ROVER_H},14:{to:4},
+    17:{to:16,x:W-ROVER_W-4,y:108-ROVER_H},20:{to:2}
   };
   const eastExits={
     0:{to:3,height:60,hint:'The upper route needs magnetic wheels. Explore the lower works.'},
-    2:{to:0,door:DRAIN_LIFT},3:{to:4,height:108},4:{to:5,height:100},
+    3:{to:4,height:108},4:{to:5,height:100},
     11:{to:12,height:116,hint:'Climb the striped wall to the upper condenser exit.'},
     16:{to:17,height:112,hint:'Use magnetic wheels on the striped trunk to reach Glassroot Span.'},
-    19:{to:11,door:CANOPY_MOSS_GATE,hint:'The Mossworks shutter needs the Canopy relay [E].'},
-    25:{to:3,door:YARD.returnGate}
+    19:{to:12,hint:'The bridge lift needs the Canopy relay [E].'},
+    25:{to:31,hint:'The freight lift needs power from the Night Exchange [E].'}
   };
   function useEdgeExit(s,dir){
     const west=dir<0,p=s.p,exit=(west?westExits:eastExits)[s.room];
@@ -977,9 +1002,8 @@
       if(exit.hint&&(s.message!==exit.hint||s.messageTime<=0))say(s,exit.hint,3);
       return false;
     }
-    const x=exit.door?exit.door.x+(exit.door.w-p.w)/2:exit.x??8;
-    enterRoom(s,exit.to,x,exit.y??GROUND_Y);
-    if(exit.beacon)activateBeacon(s,exit.to);
+    if(passage(s.room,exit.to).style==='lift')return p.grounded&&boardLift(s);
+    enterRoom(s,exit.to,exit.x??8,exit.y??GROUND_Y);
     return true;
   }
   function sideTransitions(s,dx){
@@ -1015,7 +1039,7 @@
     if(input.mapPressed)s.map=!s.map;
     if(input.recoverPressed){recover(s);return s;}
     if(s.won){
-      if(input.interactPressed){s.won=false;say(s,'Relay restored. Explore the optional Depot gate in Drain Channel.',8);}
+      if(input.interactPressed){s.won=false;say(s,'Relay restored. The depot, switchyard and bell line are open for exploration.',8);}
       return s;
     }
     if(s.paused||s.map)return s;
@@ -1093,20 +1117,23 @@
       return 'Board your rover [E]';
     }
     if(s.mode==='pilot')return 'Return to rover [E] or enter the cyan hatch [E]';
-    if(s.room===26)return 'Test a shot under the overhead rail. Bell Foundry is right';
+    const lift=liftAt(s);
+    if(lift)return (passageOpen(s,s.room,lift.to)?'Ride lift [E]':'Lift offline')+' / '+NAMES[lift.to];
+    if(s.room===30)return 'Bell line west to Listening Cut. Service Dock east';
+    if(s.room===26)return 'Test a shot under the overhead rail. Bell Foundry is west';
     if(s.room===27)return s.flags.bellWall?'Follow the breach into Sounding Well':'Ring the bronze gong. A bellback runs past the sound';
-    if(s.room===28)return s.flags.echoLens?'Return lift to Service Dock [E]':'Fit the Echo Lens at the well [E]';
-    if(s.room===0&&near(s.p,SOUNDING.entry,25))return 'Listening Cut gate [E]. Main route continues right';
-    if(s.room===0&&s.flags.drained&&near(s.p,DRAIN_LIFT,22))return 'Drain lift [E]. Jump right across the shaft for Magnetic Rise';
+    if(s.room===28)return s.flags.echoLens?'Follow the bell line east to Service Dock':'Fit the Echo Lens at the well [E]';
     if(s.room===20)return s.flags.repeater?'Take the right track to Shunt Viaduct':'Park beside the Dispatch hatch and enter on foot [E]';
     if(s.room===22)return 'Patrol below, magnetic viaduct above. Arc Kiln right';
     if(s.room===23)return s.flags.yardCoupler?'Coupler blown. Take the right shutter':s.flags.repeater?'Drop repeater [Q] under the striped coupler, then drive clear':'Recover the repeater from Dispatch Booth to the west';
     if(s.room===24)return 'Draw the skimmer with [Q] and jump the broken span';
-    if(s.room===25)return s.flags.yardPower?'Shortcut to Magnetic Rise open on the right':'Throw the Night Exchange lever [E]';
-    if(s.room===8)return 'Depot right; Mossworks gate [E] under the first belt; Drain Channel left';
-    if(s.room===9)return s.flags.depotClear?'Park by the cyan hatch. Exit and enter [E]':'Optional: defeat the Rustlung Crusher';
-    if(s.room===11)return s.flags.canopyRelay?'Canopy shortcut [E] on the left bank; condenser route up/right':'Climb striped steel [UP] and follow the upper Mossworks ledge';
-    if(s.room===12)return 'Jump the broken span [SPACE]; Coolant Heart right, Mossworks left';
+    if(s.room===25)return s.flags.yardPower?'Take the east lift up to Freight Landing':'Throw the Night Exchange lever [E]';
+    if(s.room===29)return 'Drain junction west / Conveyor Gallery east';
+    if(s.room===8)return 'Sluice Mouth west / Rustlung Depot east';
+    if(s.room===9)return s.flags.depotClear?'Coil Chamber through the cyan hatch [E]. Freight Landing east':'Pass through to Freight Landing, or silence the Crusher to open the pilot hatch';
+    if(s.room===31)return 'Depot west / Mossworks east / Night Exchange below';
+    if(s.room===11)return 'Freight Landing west. Climb striped steel [UP] for the condenser ledge';
+    if(s.room===12)return 'Orchard lift on the west bank. Coolant Heart across the gap [SPACE]';
     if(s.room===13)return s.flags.cooling?'Cooling Jacket fitted. Return left across the broken span':s.flags.wardenClear?'Install Cooling Jacket at the right console [E]':'Silence the Condenser Warden; read low and high volley tells';
     if(s.room===4)return 'Canopy gate [E] on the ledge; Relay Crown is right';
     if(s.room===14)return 'Jump the low root [SPACE]; Lantern Shaft right, Upper Gantry left';
@@ -1114,14 +1141,12 @@
     if(s.room===16)return 'Climb striped steel [UP] and crest right to Glassroot Span';
     if(s.room===17)return 'Jump the broken Glassroot span [SPACE]; Thornwatch right, Riser left';
     if(s.room===18)return 'Clear the ground patrol and both ceiling clamps to open the orchard shutter';
-    if(s.room===19)return s.flags.canopyRelay?'Mossworks shortcut open to the right; Gantry route left':'Use the Canopy relay [E] after clearing its combat interlocks';
-    if(s.flags.boss&&!s.flags.pulseCoil)return 'Relay restored. Optional Depot gate [E] is in Drain Channel';
-    if(s.flags.boss&&!s.flags.cooling)return 'Relay restored. Mossworks gate [E] in Conveyor Gallery leads to a Cooling Jacket';
+    if(s.room===19)return s.flags.canopyRelay?'East lift descends to Condenser Bridge':'Use the Canopy relay [E] after clearing its combat interlocks';
+    if(s.room===2)return 'Switchyard below / Magnetic Rise above / Sluice Mouth east';
+    if(s.room===3)return 'Dock west / Drain Channel below / Upper Gantry east';
+    if(s.room===1)return s.flags.drained?'Follow the water main east to Drain Channel':'Find the cyan hatch and restore the pumps';
+    if(s.room===0)return s.flags.magnet?'West to the bell line. East across the shaft and up to Magnetic Rise':'West to the bell line. The open shaft east of the loading block drops to the pumps';
     if(s.flags.boss)return 'Relay restored. Explore for signal caches and chassis upgrades';
-    if(!s.flags.magnet)return s.room===0?'Drive right and drop into the lower works':'Find the cyan hatch and restore the pumps';
-    if(s.room===2)return 'Dock right. Optional Depot and Switchyard gates [E] below';
-    if(s.room===1)return 'Drive right through Drain Channel back to Dock';
-    if(s.room===0)return 'Back at Dock: climb the tall striped wall [UP]';
     if(s.room===5)return 'Climb the steel; fire UP into the open Crown relay';
     return 'Climb striped steel [UP] and follow the upper route';
   }
@@ -1129,14 +1154,13 @@
   // Most linked rooms meet at the east and west edges. Special mounts use the
   // actual door, gap or high ledge instead. Gravity drops have no return door.
   const echoDoors={
-    '0:1':{x:252,y:179},'0:2':DRAIN_LIFT,'0:3':{x:365,y:51},
+    '0:1':{x:252,y:179},'2:3':DRAIN_LIFT,'3:2':RISE_LIFT,'0:3':{x:365,y:51},
     '1:6':HATCH,'6:1':DOOR,'6:7':INNER_DOOR,'7:6':DOOR,
-    '2:8':DEPOT_GATE,'9:10':DEPOT_HATCH,'10:9':DOOR,'8:11':MOSS_GATE,
-    '4:14':CANOPY_GATE,'19:11':{x:371,y:169},'11:19':CANOPY_MOSS_GATE,
-    '2:20':YARD.entry,'20:21':YARD.hatch,'21:20':DOOR,
-    '25:3':{x:369,y:169},'3:25':YARD.returnGate,
-    '3:4':{x:366,y:97},'4:5':{x:366,y:89},'11:12':{x:366,y:105},'16:17':{x:366,y:101},
-    '0:26':SOUNDING.entry,'28:0':SOUNDING.lift
+    '9:10':DEPOT_HATCH,'10:9':DOOR,
+    '4:14':CANOPY_GATE,'14:4':{x:21,y:171},'19:12':{x:363,y:171},'12:19':CANOPY_MOSS_GATE,
+    '2:20':YARD.entry,'20:2':{x:21,y:171},'20:21':YARD.hatch,'21:20':DOOR,
+    '25:31':{x:363,y:171},'31:25':YARD.returnGate,
+    '3:4':{x:366,y:97},'4:5':{x:366,y:89},'11:12':{x:366,y:105},'16:17':{x:366,y:101}
   };
   function exitPoint(from,to){
     const route=passage(from,to);
@@ -1196,6 +1220,6 @@
     s.deaths=Number.isInteger(data.deaths)&&data.deaths>=0?data.deaths:0;
     recover(s);s.events=[];return s;
   }
-  return{ROUTE_STRIPS,passage,passageOpen,exitPoint,previewRoom,DRAIN_LIFT,SOUNDING,echoTargets,YARD,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
+  return{WORLD_ROOMS,ZONES,ROUTE_STRIPS,passage,passageOpen,exitPoint,previewRoom,DRAIN_LIFT,RISE_LIFT,SOUNDING,echoTargets,YARD,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
     DRAIN_CACHE,coilPulse,W,H,FLOOR,VERSION,ROVER_W,ROVER_H,GROUND_Y,ROVER_MUZZLE_X,ROVER_MUZZLE_HEIGHT,NAMES,ROOM_COUNT,ROOM_LINKS,isInterior,HATCH,CONSOLE,DOOR,INNER_DOOR,CHASSIS,DEPOT_GATE,DEPOT_HATCH,COIL_NODES,COIL_CONSOLE,MOSS_GATE,COOLING_CONSOLE,CONDENSER_GAP,CANOPY_GATE,CANOPY_MOSS_GATE,CANOPY_RELAY,CANOPY_GAP,CANOPY_RELAY_REQUIRED,canopyReady,SIGNALS,BEACONS,VAULT_WALLS,overlap,near,muzzle,chargeTime,cancelCharge,createGame,step,solids,interact,recover,damage,objective,enterRoom,maxHealth,serialize,restore};
 });

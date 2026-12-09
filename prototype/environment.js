@@ -25,7 +25,8 @@
     19:{x:.53,y:.23,w:.47,mirror:false,source:'canopy',grade:'#36482b18'},
     20:{source:'switchyard',panel:0},21:{source:'switchyard',panel:1},22:{source:'switchyard',panel:2},
     23:{source:'switchyard',panel:3},24:{source:'switchyard',panel:4},25:{source:'switchyard',panel:5},
-    26:{source:'sounding',panel:0},27:{source:'sounding',panel:1},28:{source:'sounding',panel:2}
+    26:{source:'sounding',panel:0},27:{source:'sounding',panel:1},28:{source:'sounding',panel:2},
+    29:{source:'crossing',west:2,east:8},30:{source:'crossing',west:26,east:0},31:{source:'crossing',west:9,east:11}
   };
   const images={},status={loaded:[],failed:[]},surfaceCache=new Map();
   function rect(c,x,y,w,h,color){
@@ -1144,7 +1145,9 @@
       const d=plate.getContext('2d'),y=88+west%4*7;
       d.translate(46,64);
       if(west>=14&&west<=18)canopyCrossing(d,y,west);
-      else if(west>=20||west===8)overheadSpan(d,y,west>=26);
+      else if(west===2)pipeCrossing(d,y,false);
+      else if(west===31)canopyCrossing(d,y,west);
+      else if(west>=20||west===8||west===9)overheadSpan(d,y,[26,27,28,30].includes(west));
       else pipeCrossing(d,y,west===12);
       passageStructures.set(west,plate);
     }
@@ -1167,17 +1170,128 @@
         }
       }
     }
-    const lift=root.DeepRelayCore?.DRAIN_LIFT;
-    if(lift&&(s.room===0||s.room===2)){
-      const x=s.room===0?lift.x+lift.w/2:W-14;
-      const y=145;
-      rect(c,x-10,y-7,20,3,'#685f54');
-      for(const dx of [-8,7]){
-        rect(c,x+dx,y-4,2,39,'#43595c');rect(c,x+dx,y-4,1,39,'#88918a');
-        oval(c,x+dx,y-5,3,3,'#526569');rect(c,x+dx-1,y-6,2,2,'#9e9d81');
-      }
-      rect(c,x-4,y-8,8,2,s.flags.drained?'#9ac6aa':'#a39171');
+  }
+  function sluiceWheelhouse(c){
+    const cx=118,cy=80;
+    c.translate(0,-18);
+    // The travelling mesh screen lifts wet aggregate onto the belt.
+    polygon(c,[[0,104],[90,104],[126,120],[130,131],[0,121]],'#283e43');
+    stroke(c,0,104,90,104,'#66807b');
+    for(let i=0;i<4;i++){
+      const x=12+i*22;
+      rect(c,x,103,3,18,'#526968');rect(c,x,104,1,16,'#83928a');
     }
+    oval(c,cx+3,cy+1,42,40,'#324448');oval(c,cx,cy,41,39,'#718278');
+    oval(c,cx,cy,39,37,'#525d58');oval(c,cx,cy,36,34,'#293e42');
+    for(let i=0;i<16;i++){
+      const a=i*Math.PI/8,dx=Math.cos(a),dy=Math.sin(a);
+      const x=cx+dx*34,y=cy+dy*32,tangentX=-dy*7,tangentY=dx*7;
+      polygon(c,[[cx+dx*11,cy+dy*10],[x,y],[x+tangentX,y+tangentY],
+        [cx+dx*14+tangentX,cy+dy*13+tangentY]],i%4===0?'#55635d':'#465a58');
+      stroke(c,cx+dx*13,cy+dy*12,x,y,'#748278');
+      stroke(c,x,y,x+tangentX,y+tangentY,'#a29c83');
+      rect(c,cx+dx*38,cy+dy*36,2,1,'#a09d87');
+    }
+    oval(c,cx,cy,13,12,'#56665f');oval(c,cx-1,cy-1,11,10,'#887f68');
+    oval(c,cx-1,cy-1,8,7,'#455652');oval(c,cx-2,cy-2,5,4,'#a3997e');
+    for(let x=0;x<4;x++)rect(c,cx-7+x*4,cy+6-x%2,1,1,'#b59d76');
+    for(const x of [189,241,293,345]){
+      const y=108-(x-164)*.21;
+      rect(c,x,y,4,145-y,'#384c50');rect(c,x,y,1,145-y,'#65726a');
+      stroke(c,x+2,y+29,x+37,y-6,'#51605e');
+    }
+    polygon(c,[[141,112],[384,59],[384,68],[142,122]],'#364648');
+    stroke(c,141,112,384,59,'#899187');stroke(c,142,122,384,68,'#657774');
+    for(let x=149;x<384;x+=11){
+      const y=115-(x-141)*.217;
+      oval(c,x,y,3,2,'#78786c');rect(c,x,y,1,1,'#43494b');
+      stroke(c,x+3,y+3,x+9,y-3,'#586361');
+    }
+  }
+  function bellmouthTrolley(c){
+    // The bronze casting hangs from the travelling crane on its way to the Dock.
+    for(let x=-18;x<W;x+=91){
+      polygon(c,[[x,153],[x+5,57],[x+19,26],[x+22,26],[x+11,60],[x+6,153]],'#3d4e50');
+      stroke(c,x+7,57,x+20,28,'#757f78');
+    }
+    rect(c,0,23,W,7,'#3a484b');rect(c,0,22,W,2,'#7a8177');
+    for(let x=3;x<W;x+=15)rect(c,x,26,2,1,'#929081');
+    rect(c,128,25,47,7,'#26383d');
+    for(const x of [134,167]){
+      oval(c,x,28,4,4,'#929384');oval(c,x,28,2,2,'#424c4d');
+    }
+    // Clip the bell's chain to the trolley rail.
+    c.save();c.beginPath();c.rect(118,32,70,99);c.clip();foundryBell(c,150,61,.79);c.restore();
+    cable(c,174,33,296,30,14,'#475656');
+    rect(c,295,28,23,14,'#34494f');rect(c,298,31,14,5,'#647b79');
+    stroke(c,308,42,308,70,'#7e8a7e');
+    stroke(c,309,71,314,75,'#809089');stroke(c,314,75,318,71,'#809089');
+  }
+  function freightGantry(c){
+    // Empty chain drops into the central lift; the loaded sling is parked to its west.
+    rect(c,0,28,W,10,'#354b4b');rect(c,0,27,W,2,'#78877a');
+    for(let x=0;x<W;x+=17)stroke(c,x,36,x+13,30,'#617168');
+    for(const x of [50,114,184]){
+      oval(c,x,39,5,5,'#344745');oval(c,x,39,3,3,'#898b78');
+      stroke(c,x,44,x,x===184?82:73,'#6a786c');
+    }
+    for(const x of [43,81]){
+      rect(c,x,76,35,26,'#594f46');rect(c,x+1,77,33,2,'#957d60');
+      polygon(c,[[x,76],[x+6,73],[x+39,73],[x+35,76]],'#92836d');
+      polygon(c,[[x+35,76],[x+39,73],[x+39,97],[x+35,102]],'#4a5149');
+      for(let y=81;y<100;y+=5){
+        rect(c,x+2,y,31,1,'#716252');
+        rect(c,x+7+(y%8),y+1,8+(y%5),1,'#85745e');
+      }
+      rect(c,x+5,78,3,22,'#354748');rect(c,x+26,78,3,22,'#354748');
+      stroke(c,x+14,90,x+16,86,'#ad9b7e');stroke(c,x+16,86,x+18,90,'#ad9b7e');
+      rect(c,x+16,89,1,4,'#ad9b7e');
+    }
+    rect(c,39,102,83,4,'#405357');
+    stroke(c,50,72,39,102,'#8e927e');stroke(c,114,72,122,102,'#8e927e');
+    const rand=sampler(4171);
+    for(let x=234;x<W;x+=8+rand(10)){
+      const length=7+rand(10)+Math.round((x-234)*.38),tail=x-4-rand(6);
+      cable(c,x,26,tail,26+length,2,'#596a4f');
+      for(let y=36;y<25+length;y+=5+rand(6)){
+        const cx=x+(tail-x)*(y-26)/length;
+        rect(c,cx-3,y,4,2,'#7d845b');rect(c,cx+1,y-1,3,1,'#92a074');
+      }
+    }
+  }
+  const crossingPlates=new Map();
+  function drawCrossing(c,s,screenTop,frame){
+    const revision=status.loaded.length+':'+!!s.flags.drained;
+    let cached=crossingPlates.get(s.room);
+    if(!cached||cached.revision!==revision){
+      const plate=document.createElement('canvas');plate.width=W;plate.height=VIEW_BOTTOM-HUD;
+      const d=plate.getContext('2d');
+      // Reflect the two adjoining vistas into the crossing. Their outer edges
+      // line up with the original paintings while the architecture joins them.
+      for(const [i,room] of [frame.west,frame.east].entries()){
+        const side=document.createElement('canvas');side.width=W;side.height=plate.height;
+        const g=side.getContext('2d');
+        g.translate(W,-HUD);g.scale(-1,1);
+        drawBackdropArt(g,{...s,room,t:0},0);
+        if(i){
+          g.setTransform(1,0,0,1,0,0);
+          const fade=g.createLinearGradient(65,0,W-65,0);
+          fade.addColorStop(0,'transparent');fade.addColorStop(1,'#000');
+          g.globalCompositeOperation='destination-in';g.fillStyle=fade;g.fillRect(0,0,W,plate.height);
+        }
+        d.drawImage(side,0,0);
+      }
+      rect(d,0,0,W,plate.height,'#14282d38');
+      const detail=document.createElement('canvas');detail.width=W;detail.height=plate.height;
+      const structure=detail.getContext('2d');
+      if(s.room===29)sluiceWheelhouse(structure);
+      if(s.room===30)bellmouthTrolley(structure);
+      if(s.room===31)freightGantry(structure);
+      patina(structure,W,detail.height,852*s.room,21);
+      d.globalAlpha=.84;d.drawImage(detail,0,0);
+      cached={revision,plate};crossingPlates.set(s.room,cached);
+    }
+    c.drawImage(cached.plate,0,screenTop);
   }
   function drawBackground(c,s,{cameraY=0}={}){
     drawBackdropArt(c,s,cameraY);
@@ -1191,6 +1305,10 @@
     rect(c,0,screenTop,W,VIEW_BOTTOM-HUD,warm?'#10252b':'#102832');
     const hasMoss=images.mossworks&&images.mossworks.complete&&images.mossworks.naturalWidth;
     const frame=roomFrames[s.room]||roomFrames[0];
+    if(frame.source==='crossing'){
+      drawCrossing(c,s,screenTop,frame);
+      return;
+    }
     if(frame.source==='sounding'){
       drawSounding(c,s,screenTop,frame.panel);
       return;
@@ -1439,6 +1557,17 @@
     }
     rect(c,0,0,w,2,'#c6b896');rect(c,0,2,w,2,'#8b8e77');rect(c,0,26,w,1,'#73817a');
   }
+  function crossingFloor(c,w,h,room,rand){
+    const layer=document.createElement('canvas');layer.width=w;layer.height=h;
+    const d=layer.getContext('2d');
+    if(room===29)railBed(d,w,h,rand,rockColors.sump);
+    if(room===30)berthFloor(d,w,rand);
+    if(room===31)rockFace(d,w,h,rand,rockColors.moss,0,11);
+    const change=d.createLinearGradient(w*.30,0,w*.72,0);
+    change.addColorStop(0,'transparent');change.addColorStop(1,'#000');
+    d.globalCompositeOperation='destination-in';d.fillStyle=change;d.fillRect(0,0,w,h);
+    c.drawImage(layer,0,0);
+  }
   function solidFace(b,s,w,h,interior,ground){
     const key=[s.room,b.x,b.y,w,h,!!b.metal,sourceReady()].join(',');
     let face=surfaceCache.get(key);
@@ -1446,15 +1575,16 @@
       face=document.createElement('canvas');face.width=w*TERRAIN_SCALE;face.height=h*TERRAIN_SCALE;
       const ctx=face.getContext('2d'),width=face.width,height=face.height;
       const rand=sampler(199*s.room+b.x*13+b.y*7+w+h);
-      const yard=s.room>=20&&s.room<=25,kiln=s.room===23||s.room===27,green=(s.room>=11&&s.room<20)||s.room===26;
+      const yard=s.room>=20&&s.room<=25,kiln=s.room===23||s.room===27,green=(s.room>=11&&s.room<20)||s.room===26||s.room===30;
       const p=rockColors[kiln?'kiln':yard?'yard':green?'moss':'sump'];
       if(interior)pressurePanel(ctx,width,height,rand);
       else if(b.metal&&b.h>30)magneticRail(ctx,width,height);
       else if(b.metal||!ground&&b.h<=12)beam(ctx,width,height,rand);
       else if(!ground&&w<=24&&h>=54)shutter(ctx,width,height,rand);
-      else if(ground&&(yard||s.room===8||s.room===9))railBed(ctx,width,height,rand,p);
+      else if(ground&&(yard||s.room===8||s.room===9||s.room===31))railBed(ctx,width,height,rand,p);
       else rockFace(ctx,width,height,rand,p,ground?b.x*TERRAIN_SCALE:null,s.room);
       if(ground&&s.room===0)berthFloor(ctx,width,rand);
+      if(ground&&roomFrames[s.room]?.source==='crossing')crossingFloor(ctx,width,height,s.room,rand);
       if(ground){
         // The collision lip keeps its high contrast. Deep masonry can recede behind actors.
         const shade=ctx.createLinearGradient(0,4,0,Math.max(26,height*.78));

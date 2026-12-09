@@ -20,6 +20,66 @@ function openRoutes(state) {
   state.defeated.push(...core.CANOPY_RELAY_REQUIRED);
 }
 
+test('charted positions, travel directions and pilot interiors agree with every physical connection', () => {
+  const occupied = new Set();
+  assert.equal(core.WORLD_ROOMS.length, core.ROOM_COUNT);
+  for (const [room, point] of core.WORLD_ROOMS.entries()) {
+    const {x, y, zone, label, interiorOf} = point;
+    assert.ok(Number.isInteger(x) && Number.isInteger(y) && zone && label, core.NAMES[room]);
+    if (core.isInterior(room)) {
+      const parent = core.WORLD_ROOMS[interiorOf];
+      assert.ok(parent, `${core.NAMES[room]} needs a parent`);
+      assert.deepEqual([x,y], [parent.x,parent.y], core.NAMES[room]);
+    } else {
+      assert.ok(!occupied.has(`${x},${y}`), `Two exterior rooms occupy ${x},${y}`);
+      occupied.add(`${x},${y}`);
+    }
+  }
+  for (const {a, b, oneWay} of core.ROOM_LINKS) {
+    const source = core.WORLD_ROOMS[a];
+    const dest = core.WORLD_ROOMS[b];
+    const route = core.passage(a, b);
+    const reverse = core.passage(b, a);
+    const label = `${core.NAMES[a]} to ${core.NAMES[b]}`;
+    if (!core.isInterior(a) && !core.isInterior(b)) {
+      const dx = dest.x-source.x, dy = dest.y-source.y;
+      if (route.style !== 'lift') assert.equal(Math.abs(dx)+Math.abs(dy), 1, label);
+      assert.deepEqual([route.dx, route.dy], [Math.sign(dx), Math.sign(dy)], label);
+    }
+    if (oneWay) assert.equal(reverse, null, label);
+    else assert.deepEqual([reverse.dx, reverse.dy], [-route.dx||0, -route.dy||0], label);
+  }
+  assert.equal(core.passage(1, 0), null, 'the Dock shaft is a drop');
+  const reached = new Set([0]);
+  for (const from of reached) {
+    for (let to = 0; to < core.ROOM_COUNT; to++) {
+      if (core.passage(from, to)) reached.add(to);
+    }
+  }
+  assert.equal(reached.size, core.ROOM_COUNT, 'every campaign room is connected to the opening');
+});
+
+test('both long roads drive continuously through their new border rooms in each direction', () => {
+  for (const route of [[0,30,26,27,28], [1,2,29,8,9,31,11]]) {
+    const state = core.createGame();
+    openRoutes(state);
+    if (route[0] === 1) core.enterRoom(state, 1, 48, core.GROUND_Y);
+    for (const leg of [route, route.slice().reverse()]) {
+      for (let i = 1; i < leg.length; i++) {
+        const from = leg[i-1], to = leg[i];
+        const crossing = core.passage(from, to);
+        assert.equal(crossing?.style, 'scroll', `${core.NAMES[from]} to ${core.NAMES[to]}`);
+        const input = crossing.dx > 0 ? {right:true, fire:true} : {left:true, fire:true};
+        driveUntil(state, s => s.room === to, s => {
+          assert.equal(s.room, from);
+          return input;
+        }, 500);
+      }
+    }
+    assert.equal(state.deaths, 0);
+  }
+});
+
 test('each open scrolling seam preserves airborne position, velocity and camera framing in both directions', () => {
   for (const strip of core.ROUTE_STRIPS) {
     for (let index = 1; index < strip.length; index++) {
@@ -78,16 +138,16 @@ test('the opening dock drop keeps the rover under its shaft and secures the lowe
 });
 
 test('the flooded and bell-wall routes stay shut to a stock rover, then open for their own upgrades', () => {
-  for (const [from, to, flag] of [[1, 2, 'drained'], [27, 28, 'bellWall']]) {
+  for (const [from, to, flag, input] of [[1, 2, 'drained', {right:true}], [27, 28, 'bellWall', {left:true}]]) {
     const state = core.createGame();
     core.enterRoom(state, from, 270, core.GROUND_Y);
     assert.equal(core.passageOpen(state, from, to), false);
-    for (let i = 0; i < 150; i++) core.step(state, {right:true});
+    for (let i = 0; i < 180; i++) core.step(state, input);
     assert.equal(state.room, from);
     assert.ok(!state.visited.includes(to));
     state.flags[flag] = true;
     assert.equal(core.passageOpen(state, from, to), true);
-    driveUntil(state, s => s.room === to, () => ({right:true}));
+    driveUntil(state, s => s.room === to, () => input);
   }
 });
 
@@ -152,8 +212,8 @@ test('the pilot enters and exits the same hatch and can immediately board the pa
   assert.equal(state.parked, null);
 });
 
-test('the dock shaft and its return lift move the incoming view in opposite directions', () => {
-  for (const [from, to, sign] of [[0, 1, 1], [2, 0, -1]]) {
+test('the dock shaft and the two-way vertical transfers move the incoming view in the travel direction', () => {
+  for (const [from, to, sign] of [[0,1,1], [2,3,-1], [3,2,1], [2,20,1], [4,14,-1], [25,31,-1], [19,12,1]]) {
     const route = core.passage(from, to);
     const start = navigation.transitionFrame(route, 0, false);
     const middle = navigation.transitionFrame(route, .5, false);
@@ -174,21 +234,56 @@ test('the dock shaft and its return lift move the incoming view in opposite dire
   }
 });
 
-test('the restored drain lift returns to its dock landing and can be ridden back down', () => {
+test('the restored Drain lift arrives at the Magnetic Rise controls and can be ridden back down', () => {
   const state = core.createGame();
   state.flags.drained = state.flags.magnet = true;
-  core.enterRoom(state, 2, core.W - core.ROVER_W - 12, core.GROUND_Y);
-  driveUntil(state, s => s.room === 0, () => ({right:true}));
-  assert.ok(core.near(state.p, core.DRAIN_LIFT, 22));
+  core.enterRoom(state, 2, core.DRAIN_LIFT.x - 65, core.GROUND_Y);
+  driveUntil(state, s => core.near(s.p, core.DRAIN_LIFT, 8), () => ({right:true}));
+  core.step(state, {interactPressed:true});
+  assert.equal(state.room, 3);
+  assert.ok(core.near(state.p, core.RISE_LIFT, 22));
   core.step(state, {});
-  assert.ok(state.p.grounded);
   core.step(state, {interactPressed:true});
   assert.equal(state.room, 2);
   assert.equal(state.mode, 'rover');
-  assert.ok(state.p.x > core.W * .8);
-  assert.equal(state.p.face, -1);
-  driveUntil(state, s => s.p.x < core.W * .75, () => ({left:true}));
-  assert.equal(state.room, 2);
+  assert.ok(core.near(state.p, core.DRAIN_LIFT, 22));
+  assert.ok(!core.solids(state).some(b => core.overlap(state.p, b)));
+});
+
+test('the lower and upper branches deliver the rover to their return controls', () => {
+  // Gantry's Canopy platform is elevated. The other three docks are at track level.
+  const trips = [
+    {from:2, to:20, door:core.YARD.entry, floor:core.FLOOR, edge:'left'},
+    {from:4, to:14, door:core.CANOPY_GATE, floor:96, edge:'left'},
+    {from:31, to:25, door:core.YARD.returnGate, floor:core.FLOOR, edge:'right'},
+    {from:12, to:19, door:core.CANOPY_MOSS_GATE, floor:core.FLOOR, edge:'right'}
+  ];
+  for (const {from, to, door, floor, edge} of trips) {
+    const state = core.createGame();
+    openRoutes(state);
+    core.enterRoom(state, from, door.x+(door.w-core.ROVER_W)/2, floor-core.ROVER_H);
+    core.step(state, {});
+    core.step(state, {interactPressed:true});
+    assert.equal(state.room, to, `${core.NAMES[from]} lift`);
+    driveUntil(state, s => s.room === from, () => ({[edge]:true}));
+    assert.ok(core.near(state.p, door, 32), `return to ${core.NAMES[from]}`);
+    assert.ok(!core.solids(state).some(b => core.overlap(state.p, b)), core.NAMES[from]);
+    assert.equal(state.deaths, 0);
+  }
+});
+
+test('magnetic climbs can be driven from the foot of the wall and return to the upper lip', () => {
+  for (const [from, to] of [[0,3], [3,4], [4,5], [11,12], [16,17]]) {
+    const state = core.createGame();
+    state.flags.drained = state.flags.magnet = true;
+    // The Dock wall stands on the far side of the open drain shaft.
+    core.enterRoom(state, from, from === 0 ? 281 : 24, core.GROUND_Y);
+    driveUntil(state, s => s.room === to, () => ({right:true, up:true}), 450);
+    driveUntil(state, s => s.room === from, () => ({left:true}));
+    assert.ok(state.p.y < core.GROUND_Y, core.NAMES[from]);
+    assert.ok(!core.solids(state).some(b => core.overlap(state.p, b)));
+    assert.equal(state.deaths, 0);
+  }
 });
 
 test('an earlier v2 checkpoint can resume the pump route without navigation or optional-upgrade fields', () => {
