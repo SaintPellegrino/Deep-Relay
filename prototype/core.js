@@ -204,6 +204,8 @@
   const PUMP_HOUSINGS=[{x:86,y:83,w:68,h:48},{x:194,y:108,w:68,h:48}];
   const CHECKPOINTS={0:{x:48,y:GROUND_Y},1:{x:110,y:GROUND_Y},4:{x:266,y:96-ROVER_H},9:{x:100,y:GROUND_Y},11:{x:44,y:GROUND_Y},14:{x:44,y:GROUND_Y},17:{x:44,y:GROUND_Y}};
   const BEACONS={0:{x:33,y:144,w:12,h:40},1:{x:106,y:146,w:10,h:38},4:{x:318,y:60,w:6,h:36},9:{x:100,y:146,w:10,h:38},11:{x:44,y:146,w:10,h:38},14:{x:44,y:146,w:10,h:38},17:{x:44,y:146,w:10,h:38}};
+  CHECKPOINTS[8]={x:34,y:GROUND_Y};
+  BEACONS[8]={x:34,y:146,w:9,h:38};
   for(const room of [20,24,26]){
     const x=room===26?W-ROVER_W-42:42;
     CHECKPOINTS[room]={x,y:GROUND_Y};
@@ -228,7 +230,7 @@
     // The base cannon should reach the alternating relay and return sweep before winning.
     if(room===5&&!s.flags.boss)list=[{id:'guardian',kind:'boss',x:278,y:144,w:48,h:40,hp:26,maxHp:26,t:0,cycle:0,phase:'idle',relay:{x:140,y:52,w:32,h:16},relayOpen:false,sweep:null,enraged:false}];
     if(room===6&&!s.flags.accessClear&&!s.flags.drained)list=[{id:'access-beetle',kind:'drone',x:186,y:158,w:14,h:14,hp:2,vx:0,t:0},{id:'access-turret',kind:'turret',x:288,y:72,w:18,h:18,hp:3,t:0,phase:'idle'}];
-    if(room===8)list=[{id:'gallery-skimmer',kind:'skimmer',x:230,y:100,baseX:230,baseY:100,w:24,h:14,hp:4,t:0,phase:'float'}];
+    if(room===8)list=[{id:'gallery-skimmer',kind:'skimmer',x:321,y:130,baseX:321,baseY:130,w:24,h:14,hp:4,t:0,phase:'float'}];
     if(room===9&&!s.flags.depotClear)list=[{id:'depot-crusher',kind:'crusher',x:250,y:140,w:52,h:44,hp:18,maxHp:18,t:0,face:-1,phase:'idle'}];
     if(room===11)list=[{id:'bypass-beetle',kind:'beetle',x:90,y:166,w:16,h:18,hp:2,vx:14,min:84,max:110,t:0},{id:'bypass-jelly',kind:'jelly',x:276,y:82,baseY:82,w:14,h:17,hp:2,t:0}];
     if(room===12)list=[{id:'bridge-skimmer',kind:'skimmer',x:278,y:100,baseX:278,baseY:100,w:24,h:14,hp:4,t:0,phase:'float'}];
@@ -251,6 +253,7 @@
     s.flags.dockAnswered=false;s.flags.dockRecorder=false;s.flags.drainCache=false;
     s.flags.repeater=false;s.flags.yardCoupler=false;s.flags.yardPower=false;s.repeater=null;s.arc=null;
     s.flags.bellWall=false;s.flags.echoLens=false;s.bellFlash=0;
+    s.flags.oreDispatched=false;s.oreElapsed=0;
     s.signalRhythm=DEFAULT_SIGNAL_RHYTHM.slice();s.receiver=newReceiver();s.puddle=null;
     s.enemies=roomEnemies(0,s);return s;
   }
@@ -266,10 +269,31 @@
   const SPAN_ROOTS=[
     structure('root',157,200,20,7),structure('root',177,209,38,9),structure('root',215,200,20,7)
   ].map(root=>({...root,suspended:true}));
-  const transferLine=[
-    structure('belt',75,161,65,23), structure('belt',140,137,100,47),
-    structure('belt',240,161,70,23)
-  ];
+  // The perforated treads admit a jumping pilot from below. The rover cannot
+  // fit in the dispatch gallery's nineteen pixels of clearance.
+  const oreGrate=(x,y,w)=>({...structure('deck',x,y,w,5),pilotGrate:true,suspended:true});
+  const ORE_GALLERY={
+    gap:{x:114,y:FLOOR,w:156,h:32},catwalk:oreGrate(84,126,216),
+    roof:roof(84,216,107),steps:[oreGrate(42,154,33),oreGrate(309,154,33)],
+    switch:{x:174,y:109,w:12,h:17},travelTime:3,
+    belts:[structure('belt',17,FLOOR,63,6),structure('belt',304,FLOOR,63,6)]
+  };
+  function oreCart(s){
+    const progress=s.flags.oreDispatched?Math.min(1,s.oreElapsed/ORE_GALLERY.travelTime):0;
+    const eased=progress*progress*(3-2*progress),gap=ORE_GALLERY.gap;
+    return {x:gap.x+35*(1-eased),y:gap.y+18*(1-eased),w:gap.w,h:11,
+      progress,moving:s.flags.oreDispatched&&progress<1,docked:progress===1};
+  }
+  function updateOreTransfer(s,dt){
+    if(!s.flags.oreDispatched||s.oreElapsed>=ORE_GALLERY.travelTime)return;
+    s.oreElapsed=Math.min(ORE_GALLERY.travelTime,s.oreElapsed+dt);
+    if(s.oreElapsed<ORE_GALLERY.travelTime)return;
+    const cart=oreCart(s);
+    if(s.room===8&&overlap(s.p,cart)&&s.p.y<cart.y){
+      s.p.y=cart.y-s.p.h;s.p.vy=0;s.p.grounded=true;
+    }
+    s.events.push({type:'ore-dock',room:8,x:cart.x+cart.w/2,y:cart.y});
+  }
   const builtTerrain={
     // The covered loading bay ends before the crate, the drop and the open crane.
     0:[roof(0,74,106),roof(74,33,88),roof(107,35,65),DOCK_GANGWAY],
@@ -278,8 +302,7 @@
     1:[roof(0,106,102),roof(106,52,86),roof(158,40,50),
       roof(302,40,50),roof(342,42,86)],
     2:[roof(0,54,86),roof(54,35,62)],
-    8:[roof(0,62,105),roof(62,52,83),roof(114,30,59),
-      ...transferLine,roof(312,36,59),roof(348,36,86)],
+    8:[ORE_GALLERY.roof,ORE_GALLERY.catwalk,...ORE_GALLERY.steps,...ORE_GALLERY.belts],
     // The root arch shelters the low trail. A jump from the exposed root
     // shoulder also reaches the crown of the arch, above the beetle patrol.
     14:[roof(0,56,66,'root'),structure('root',95,160,46,24),
@@ -309,7 +332,7 @@
     if(room===29)return [
       structure('bank',0,FLOOR,104,40),structure('bank',104,200,178,24),structure('bank',282,FLOOR,102,40)
     ];
-    const gap=room===12?CONDENSER_GAP:room===17?CANOPY_GAP:room===24?YARD.gap:null;
+    const gap=room===8?ORE_GALLERY.gap:room===12?CONDENSER_GAP:room===17?CANOPY_GAP:room===24?YARD.gap:null;
     if(gap)return [{x:0,y:FLOOR,w:gap.x,h:32},{x:gap.x+gap.w,y:FLOOR,w:W-gap.x-gap.w,h:32}];
     return [{x:0,y:FLOOR,w:W,h:32}];
   }
@@ -322,6 +345,7 @@
     }
     const blocks=roomFloor(s.room);
     if(builtTerrain[s.room])blocks.push(...builtTerrain[s.room]);
+    if(s.room===8&&oreCart(s).docked)blocks.push({...ORE_GALLERY.gap,h:11,structure:'ore-cart'});
     if(s.room===0)blocks.push({x:136,y:160,w:48,h:24},{x:320,y:56,w:16,h:128,metal:true},{x:336,y:56,w:48,h:12,metal:true});
     if(s.room===1){
       blocks.push({x:212,y:82,w:80,h:7,metal:true});
@@ -354,6 +378,7 @@
     if(delta===0)return;
     const p=s.p;p[axis]+=delta;
     for(const b of blocks)if(overlap(p,b)){
+      if(b.pilotGrate&&s.mode==='pilot'&&(axis==='x'||delta<0||p.y+p.h-delta>b.y+.001))continue;
       if(axis==='x'){p.x=delta>0?b.x-p.w:b.x+b.w;p.vx=0;}
       else if(delta>0){p.y=b.y-p.h;p.vy=0;p.grounded=true;}
       else{p.y=b.y+b.h;p.vy=0;}
@@ -415,7 +440,12 @@
     if(room===5&&!s.flags.boss)say(s,'The Crown answers. Climb the striped steel. Watch the overhead relay.',7);
     if(room===6)say(s,s.flags.accessClear?'Service passage clear. Upper-right door leads to Pump Control.':'Face a target. Hold Fire to strafe. Clear the room to open the upper-right door.',8);
     if(room===7)say(s,'The aisle between the two pumps leads north. Their control desk is in the upper-right corner.',6);
-    if(room===8)say(s,'The transfer belts run east to the depot. Jump from the feeder to the raised center belt.',7);
+    if(room===8){
+      s.oreWest=x+ROVER_W/2<W/2;
+      say(s,oreCart(s).docked?'The ore carriage is locked across the pit. The depot lies east.':
+        s.flags.oreDispatched?'The carriage is on its way. Watch the rail.':
+        'The ore carriage is down in the pit. Park on either bank and climb the steps to dispatch on foot.',8);
+    }
     if(room===9)say(s,s.flags.depotClear?'Depot secure. The Coil Chamber hatch is open to pilots.':'The ram locks its direction. Jump past it, then turn on the exposed rear.',7);
     if(room===10){
       s.coilTraceStartedAt=s.t;s.coilFaultUntil=0;
@@ -507,7 +537,18 @@
         p.x>=276&&p.x+p.w<=320&&p.y===GROUND_Y){
       return {...target('dismount',0,'Dismount for receiver grate'),spawn:actor('pilot',304,FLOOR-16)};
     }
+    if(room===8&&s.mode==='rover'&&p.grounded&&p.y===GROUND_Y&&!s.flags.oreDispatched){
+      const tread=ORE_GALLERY.steps.find(b=>p.x+p.w>b.x&&p.x<b.x+b.w);
+      if(tread){
+        // Open the roof hatch onto the boarding tread just above the vehicle.
+        const x=Math.max(tread.x,Math.min(tread.x+tread.w-10,center-5));
+        return {...target('dismount',8,'Dismount for dispatch'),spawn:actor('pilot',x,tread.y-16)};
+      }
+    }
     const parked=s.mode==='pilot'&&s.parked&&near(p,s.parked,46);
+    if(room===8&&s.mode==='pilot'&&p.grounded&&!s.flags.oreDispatched&&
+        p.y+p.h===ORE_GALLERY.catwalk.y&&near(p,ORE_GALLERY.switch,17))
+      return target('ore-dispatch',8,'Dispatch ore carriage');
     const board=()=>target('board',room,'Board rover');
     // Interior exits put the pilot at the cockpit. The outer hatch remains
     // selectable from either side even if the rover is parked across its center.
@@ -539,6 +580,12 @@
     const p=s.p;
     switch(e.action){
       case 'locked': say(s,e.label+'.',4);return;
+      case 'ore-dispatch': {
+        s.flags.oreDispatched=true;s.oreElapsed=0;
+        const lever=ORE_GALLERY.switch;
+        s.events.push({type:'ore-dispatch',room:8,x:lever.x+lever.w/2,y:lever.y+lever.h/2});
+        say(s,'Carriage dispatched. Return to the rover while it docks.',5);return;
+      }
       case 'lift': boardLift(s,e.to);return;
       case 'spillway': {
         const b=SPILLWAY[e.to];
@@ -548,7 +595,8 @@
       case 'dismount':
         s.parked={x:p.x,y:p.y,w:p.w,h:p.h,face:p.face};
         s.mode='pilot';s.p=e.spawn;s.p.grounded=true;
-        s.events.push({type:'board'});say(s,e.to===0?'On foot at the receiver grate.':'On foot at the '+NAMES[e.to]+' hatch.',4);
+        s.events.push({type:'board'});say(s,e.to===8?'Climb the grating to the dispatch lever.':
+          e.to===0?'On foot at the receiver grate.':'On foot at the '+NAMES[e.to]+' hatch.',4);
         return;
       case 'board': {
         const rover=s.parked;
@@ -671,7 +719,9 @@
       return;
     }
     const candidates=[p.x+p.w+4,p.x-14].map(x=>actor('pilot',x,p.y+p.h-16));
-    const spawn=candidates.find(c=>c.x>=2&&c.x+c.w<=W-2&&!solids(s).some(b=>overlap(c,b)));
+    const terrain=solids(s);
+    const spawn=candidates.find(c=>c.x>=2&&c.x+c.w<=W-2&&!terrain.some(b=>overlap(c,b))&&
+      (s.room!==8||terrain.some(b=>Math.abs(c.y+c.h-b.y)<.01&&c.x+c.w>b.x&&c.x<b.x+b.w)));
     if(!spawn){say(s,'Not enough room to exit here.');return;}
     s.parked=parked;s.mode='pilot';s.p=spawn;s.events.push({type:'board'});say(s,'On foot. Walk back to the cockpit to board.');
   }
@@ -918,14 +968,14 @@
     }else if(cycle<2.45){
       e.y=e.baseY;
       if(previous<1.8){
-        const leftLimit=room===24&&!decoy?YARD.gap.x:35;
+        const leftLimit=room===8?ORE_GALLERY.gap.x+ORE_GALLERY.gap.w+4:room===24&&!decoy?YARD.gap.x:35;
         e.targetX=Math.max(leftLimit,Math.min(330,decoy?decoy.x-e.w/2:targetX));
       }
     }else if(cycle<3.05){
       e.x+=(e.targetX-e.x)*Math.min(1,dt*4);
       let surface=FLOOR;
       if(room===8){
-        for(const bed of transferLine)if(e.x+e.w>bed.x&&e.x<bed.x+bed.w)surface=Math.min(surface,bed.y);
+        for(const ledge of ORE_GALLERY.steps)if(e.x+e.w>ledge.x&&e.x<ledge.x+ledge.w)surface=Math.min(surface,ledge.y);
       }
       e.y=Math.min(surface-e.h,e.y+125*dt);
     }else e.y=Math.max(e.baseY,e.y-145*dt);
@@ -1178,12 +1228,24 @@
   function sideTransitions(s,dx){
     const p=s.p;
     if(p.y>202){
+      if(s.room===8){
+        // A missed jump returns to the bank of departure. The pilot's rover
+        // stays parked, and the carriage keeps any travel already completed.
+        const west=s.parked?s.parked.x+s.parked.w/2<W/2:s.oreWest;
+        s.p=actor(s.mode,west?49:W-49-p.w,FLOOR-p.h);
+        s.p.face=s.p.aimX=west?1:-1;s.p.inv=.8;
+        say(s,'Pit winch recovered you at the loading rail.',3);return true;
+      }
       if(s.mode==='rover'&&s.room===0){
         const x=Math.max(212,Math.min(292-p.w,p.x)),fall=p.vy,heading=p.face;
         enterRoom(s,1,x,0);s.p.vy=fall;s.p.face=s.p.aimX=heading;return true;
       }
       if(s.room===12||s.room===17||s.room===24){s.deaths++;recover(s);s.events.push({type:'death'});return true;}
       recover(s);return true;
+    }
+    if(s.room===8&&p.grounded){
+      if(p.x+p.w<=ORE_GALLERY.gap.x)s.oreWest=true;
+      else if(p.x>=ORE_GALLERY.gap.x+ORE_GALLERY.gap.w)s.oreWest=false;
     }
     const cx=p.x+p.w/2;
     const west=westRoom[s.room],east=eastRoom[s.room];
@@ -1215,6 +1277,7 @@
     s.t+=dt;s.messageTime=Math.max(0,s.messageTime-dt);
     s.shootCooldown=s.shootCooldown<=dt+1e-9?0:s.shootCooldown-dt;
     s.bellFlash=Math.max(0,s.bellFlash-dt);
+    updateOreTransfer(s,dt);
     updateReceiver(s,dt);
     const p=s.p;p.inv=Math.max(0,p.inv-dt);
     if(p.stunUntil>s.t)input={};
@@ -1242,7 +1305,7 @@
       p.coyote=p.grounded?0.09:Math.max(0,p.coyote-dt);p.jumpBuffer=input.jumpPressed?0.11:Math.max(0,p.jumpBuffer-dt);
       const terrain=solids(s);
       const wall=terrain.find(b=>b.metal&&b.h>50&&p.y+p.h>b.y&&p.y<b.y+b.h&&(Math.abs(p.x+p.w-b.x)<4||Math.abs(p.x-b.x-b.w)<4));
-      const onBelt=s.room===8&&p.grounded&&transferLine.some(b=>
+      const onBelt=s.room===8&&p.grounded&&ORE_GALLERY.belts.some(b=>
         Math.abs(feetBeforeMove-b.y)<.01&&p.x+p.w>b.x&&p.x<b.x+b.w);
       const wasClimbing=p.climbing;
       p.climbing=s.mode==='rover'&&s.flags.magnet&&!!input.up&&!!wall&&p.kickTime===0;
@@ -1293,6 +1356,11 @@
   }
   function objective(s){
     if(s.won)return 'Relay restored. Main route complete.';
+    if(s.room===8){
+      if(oreCart(s).docked)return s.mode==='pilot'?'Carriage locked. Return to the rover':'Cross the carriage. Sluice Mouth west / Rustlung Depot east';
+      if(s.flags.oreDispatched)return 'Carriage in transit. Wait for the deck to lock';
+      return s.mode==='pilot'?'Climb the grated steps to the dispatch lever':'Park on either bank. The pilot operates the overhead dispatch booth';
+    }
     if(s.mode==='vault'){
       if(s.room===21)return s.flags.repeater?'Return to your rover through the lower-left hatch':'Take the signal repeater from the northeast rack';
       if(s.room===10)return s.flags.pulseCoil?'Return through lower-left hatch':s.coilSequence===3?'Collect Pulse Coil at central console':'Trace the cables | '+s.coilSequence+'/3 latched | Replay at the central console';
@@ -1315,7 +1383,6 @@
     if(s.room===24)return 'Draw the skimmer with [Q] and jump the broken span';
     if(s.room===25)return s.flags.yardPower?'Take the east lift up to Freight Landing':'Throw the Night Exchange lever';
     if(s.room===29)return 'Cross the inspection bridge or take the lower basin. The east bank has a bulkhead to the yard';
-    if(s.room===8)return 'Sluice Mouth west / Rustlung Depot east';
     if(s.room===9)return s.flags.depotClear?'Coil Chamber through the pilot hatch. Freight Landing east':'Pass through to Freight Landing, or silence the Crusher to open the pilot hatch';
     if(s.room===31)return 'Hull service on the balcony / Night Exchange below / Mossworks east';
     if(s.room===11)return 'Freight Landing west. Climb striped steel [UP] for the condenser ledge';
@@ -1336,7 +1403,7 @@
     if(s.room===5)return 'Climb the steel; fire UP into the open Crown relay';
     return 'Climb striped steel [UP] and follow the upper route';
   }
-  function serialize(s){return{version:VERSION,flags:{...s.flags},coilSequence:s.coilSequence,checkpoint:s.checkpoint,visited:s.visited.slice(),defeated:s.defeated.slice(),signals:s.signals.slice(),signalRhythm:s.signalRhythm.slice(),deaths:s.deaths};}
+  function serialize(s){return{version:VERSION,flags:{...s.flags},oreElapsed:s.oreElapsed,coilSequence:s.coilSequence,checkpoint:s.checkpoint,visited:s.visited.slice(),defeated:s.defeated.slice(),signals:s.signals.slice(),signalRhythm:s.signalRhythm.slice(),deaths:s.deaths};}
   // Most linked rooms meet at the east and west edges. Special mounts use the
   // actual door, gap or high ledge instead. Gravity drops have no return door.
   const echoDoors={
@@ -1384,11 +1451,12 @@
     if(!data||data.version!==VERSION||!data.flags||typeof data.flags!=='object')return null;
     const names=['magnet','drained','boss','chassis','accessClear'];
     if(names.some(k=>typeof data.flags[k]!=='boolean')||!Object.hasOwn(CHECKPOINTS,data.checkpoint))return null;
-    const optional=['depotClear','pulseCoil','wardenClear','cooling','canopyRelay','dockAnswered','dockRecorder','drainCache','repeater','yardCoupler','yardPower','bellWall','echoLens'];
+    const optional=['depotClear','pulseCoil','wardenClear','cooling','canopyRelay','dockAnswered','dockRecorder','drainCache','repeater','yardCoupler','yardPower','bellWall','echoLens','oreDispatched'];
     if(optional.some(k=>data.flags[k]!==undefined&&typeof data.flags[k]!=='boolean'))return null;
     if(data.flags.magnet!==data.flags.drained||data.flags.boss&&!data.flags.magnet)return null;
     const s=createGame();for(const name of names)s.flags[name]=data.flags[name];
     for(const name of optional)s.flags[name]=data.flags[name]===true;
+    if(s.flags.oreDispatched)s.oreElapsed=Number.isFinite(data.oreElapsed)?Math.max(0,Math.min(ORE_GALLERY.travelTime,data.oreElapsed)):ORE_GALLERY.travelTime;
     if(s.flags.repeater&&!s.flags.drained||s.flags.yardCoupler&&!s.flags.repeater||s.flags.yardPower&&!s.flags.yardCoupler)return null;
     if(s.flags.echoLens&&!s.flags.bellWall)return null;
     if(s.flags.dockRecorder&&!s.flags.dockAnswered||s.flags.dockAnswered&&!s.flags.drained)return null;
@@ -1408,6 +1476,6 @@
     recover(s);s.events=[];return s;
   }
   return{WORLD_ROOMS,ZONES,ROUTE_STRIPS,passage,passageOpen,entranceAt,exitPoint,previewRoom,DRAIN_LIFT,RISE_LIFT,SOUNDING,echoTargets,YARD,FREIGHT_DOCK,FREIGHT_SERVICE,freightHoist,DOCK_RECEIVER,DOCK_GRATE,DOCK_RECORDER,DEFAULT_SIGNAL_RHYTHM,APPROACH_PUDDLE,
-    DOCK_GANGWAY,SPAN_ROOTS,PUMP_HOUSINGS,
+    DOCK_GANGWAY,SPAN_ROOTS,PUMP_HOUSINGS,ORE_GALLERY,oreCart,
     DRAIN_CACHE,coilPulse,W,H,FLOOR,VERSION,ROVER_W,ROVER_H,GROUND_Y,ROVER_MUZZLE_X,ROVER_MUZZLE_HEIGHT,NAMES,ROOM_COUNT,ROOM_LINKS,isInterior,HATCH,CONSOLE,DOOR,INNER_DOOR,CHASSIS,DEPOT_GATE,DEPOT_HATCH,COIL_NODES,COIL_CONSOLE,MOSS_GATE,COOLING_CONSOLE,CONDENSER_GAP,CANOPY_GATE,CANOPY_MOSS_GATE,CANOPY_RELAY,CANOPY_GAP,CANOPY_RELAY_REQUIRED,canopyReady,SIGNALS,BEACONS,VAULT_WALLS,overlap,near,muzzle,chargeTime,cancelCharge,createGame,step,solids,interact,recover,damage,objective,enterRoom,maxHealth,serialize,restore};
 });

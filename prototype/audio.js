@@ -40,6 +40,7 @@
   Object.assign(PRIORITY,{'receiver-pulse':5,'guardian-pulse':5,'guardian-sweep':4,'guardian-open':4,'puddle-charge':4,'puddle-surge':4});
   Object.assign(PRIORITY,{'repeater-pulse':3,'arc-lock':6,'arc-fire':5,'yard-break':5});
   Object.assign(PRIORITY,{'bell-ring':4,'bell-lock':6,'bell-break':5});
+  Object.assign(PRIORITY,{'ore-dispatch':4,'ore-dock':5});
   const PREVIEW=[{at:.15,type:'shot'},{at:.5,type:'shot',pilot:true},{at:1,type:'impact',material:'masonry'},{at:1.5,type:'impact',material:'metal'},{at:2,type:'hit',material:'organic'},{at:2.5,type:'enemy-shot'},{at:3,type:'charge'},{at:3.72,type:'charge-shot',coil:true},{at:4.35,type:'shockwave'},{at:4.95,type:'destroy'},{at:5.65,type:'hurt'},{at:6.1,type:'jump'},{at:6.55,type:'land'},{at:7,type:'checkpoint'},{at:7.55,type:'relay'},{at:8.05,type:'repair'},{at:8.55,type:'signal'},{at:8.85,type:'board'},{at:9.25,type:'upgrade'},{at:10.1,type:'health-upgrade'},{at:10.9,type:'win'}];
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   function noise(ctx){
@@ -201,6 +202,11 @@
         layer('noise',0,0,e.wet?.16:.08,e.wet?.165:.10,.008,e.wet?'bandpass':'lowpass',e.wet?1450:e.metal?1790:730);
         if(e.metal&&!e.wet)layer('triangle',440,320,.075,.052,.022,'lowpass',1300);
         if(e.wet)layer('noise',0,0,.083,.075,.052,'bandpass',2370);
+        if(e.glass){
+          layer('sine',523.25,523.25,.67,.12,.022,'lowpass',1300);
+          layer('sine',783.99,783.99,.41,.055,.061,'lowpass',1600);
+          layer('triangle',261.63,261.63,.33,.046,.014,'lowpass',740);
+        }
         break;
       case 'charge-start':
         layer('triangle',125,370,.13,.045,0,'lowpass',1300);
@@ -215,6 +221,22 @@
         for(let i=0;i<3;i++)layer('sine',[293.66,440,587.33][i],[293.66,440,587.33][i],.18,.075,.065+i*.075,'lowpass',1800);break;
       case'health-upgrade':layer('sine',98,98,.14,.11,0,'lowpass',500);layer('sine',146.83,146.83,.17,.095,.12,'lowpass',700);layer('triangle',293.66,293.66,.14,.045,.22,'lowpass',1100);break;
       case'win':for(let i=0;i<3;i++)layer('triangle',[293.66,349.23,440][i],[293.66,349.23,440][i],.21,.055,i*.065,'lowpass',1400);layer('sine',146.83,146.83,.32,.085);break;
+      case'ore-dispatch':
+        // Knife switch, contactor and the winding motor taking up cable slack.
+        layer('noise',0,0,.032,.19,0,'bandpass',2250);
+        layer('triangle',252,123,.078,.13,.032,'lowpass',970);
+        layer('sine',52,94,.72,.14,.12,'lowpass',380,true);
+        layer('noise',0,0,.83,.084,.16,'bandpass',745,true);
+        for(let i=0;i<4;i++)layer('noise',0,0,.055,.074-i*.008,.92+i*.22,'bandpass',1070-i*75);
+        break;
+      case'ore-dock':
+        // Opposed locking jaws land slightly apart, then the floor rings.
+        layer('sine',113,42,.29,.31,0,'lowpass',490);
+        layer('noise',0,0,.057,.24,0,'bandpass',1190);
+        layer('triangle',323,187,.14,.16,.054,'lowpass',1000);
+        layer('noise',0,0,.08,.12,.119,'bandpass',2160);
+        layer('sine',620,604,.32,.066,.072,'lowpass',1250);
+        break;
       case'checkpoint':layer('sine',587.33,587.33,.075,.065,0,'lowpass',1200);layer('sine',440,440,.095,.055,.095,'lowpass',1200);layer('noise',0,0,.016,.04,0,'bandpass',1100);break;
       case'relay':layer('noise',0,0,.035,.11,0,'bandpass',1200);layer('triangle',165,220,.075,.075,0,'lowpass',750);layer('noise',0,0,.018,.055,.055,'bandpass',1850);break;
       case'signal':layer('noise',0,0,.14,.05,0,'bandpass',1450);layer('sine',440,440,.11,.045,.025,'lowpass',1400);layer('sine',293.66,293.66,.14,.045,.17,'lowpass',1100);break;

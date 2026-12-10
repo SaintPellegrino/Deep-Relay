@@ -15,8 +15,9 @@ function driveUntil(state, destination, getInput, limit = 300) {
 function openRoutes(state) {
   Object.assign(state.flags, {
     drained:true, magnet:true, accessClear:true, depotClear:true, yardCoupler:true,
-    yardPower:true, repeater:true, canopyRelay:true, bellWall:true, echoLens:true
+    yardPower:true, repeater:true, canopyRelay:true, bellWall:true, echoLens:true, oreDispatched:true
   });
+  state.oreElapsed=core.ORE_GALLERY.travelTime;
   state.defeated.push(...core.CANOPY_RELAY_REQUIRED);
 }
 
@@ -403,7 +404,7 @@ test('the viaduct can be climbed from the track to the sluice and descended back
 
 test('an idle rover travels with a conveyor and can drive against it', () => {
   const s=core.createGame();
-  core.enterRoom(s,8,152,137-core.ROVER_H);
+  core.enterRoom(s,8,26,core.FLOOR-core.ROVER_H);
   core.step(s,{});
   const start=s.p.x;
   for(let i=0;i<60;i++)core.step(s,{});

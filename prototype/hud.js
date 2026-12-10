@@ -243,35 +243,64 @@
     return p.dy>0?'LOWER GATE':p.dy<0?'UPPER GATE':side+' GATE';
   }
   function controlText(value,controller){return controller?value.replace(/\[E\]/g,'[B]').replace(/\[Q\]/g,'[LB]').replace(/\[SPACE\]/g,'[A]').replace(/\bPress E\b/gi,'Press B').replace(/Hold Up/gi,'Hold D-pad Up'):value;}
+  function housing(c,x,y,w,h,cut,color){
+    c.fillStyle=color;c.beginPath();c.moveTo(x+cut,y);c.lineTo(x+w-cut,y);
+    c.lineTo(x+w,y+cut);c.lineTo(x+w,y+h-cut);c.lineTo(x+w-cut,y+h);
+    c.lineTo(x+cut,y+h);c.lineTo(x,y+h-cut);c.lineTo(x,y+cut);c.closePath();c.fill();
+  }
+  const healthy=['#c1e6cc','#76ba99','#356759'];
+  const damaged=['#ffe5a8','#daa75d','#89622f'];
+  const critical=['#ffccb0','#e4826c','#8a423a'];
+  function drawInstruments(c,h,m,hit){
+    const fraction=m.health/m.max,tone=fraction<=1/3?critical:fraction<=2/3?damaged:healthy;
+    h.t(m.rover?'HULL':'SUIT',38,4,fraction<=1/3?tone[0]:'#ede7d3',6);
+    h.t('CHG',38,15,m.ready?'#fbe8ac':'#a2b5b6',5.5);
+    housing(c,56,2,81,20,2,'#475d63');
+    housing(c,57,3,79,18,1.5,'#0a161d');
+    h.r(60,2,71,1,'#7d8f8e');h.r(61,12,71,1,'#30444b');
+    const start=59,span=73;
+    for(let i=0;i<m.max;i++){
+      const x=start+i*span/m.max,end=start+(i+1)*span/m.max-1,w=end-x;
+      // Raked edge and divided contacts keep each segment countable without colour.
+      c.beginPath();c.moveTo(x+1.5,5);c.lineTo(end,5);c.lineTo(end-1.5,11);c.lineTo(x,11);c.closePath();
+      if(i<m.health){
+        c.fillStyle=tone[1];c.fill();h.r(x+2,5,w-3.5,1,hit?'#fff4d8':tone[0]);
+        h.r(x+1,10,w-3,1,tone[2]);
+      }else{
+        c.fillStyle='#25363e';c.fill();h.r(x+w/2-1.5,8,3,1,'#52646a');
+      }
+    }
+    // The coil has fixed graduations. Its bright end contact closes at full charge.
+    h.r(start,15,span,5,'#1b2d34');
+    h.r(start,19,span,1,'#364a50');
+    const charged=Math.round(span*m.charge);
+    if(charged){
+      h.r(start,15,charged,4,m.ready?'#e2c582':'#65b4b1');
+      h.r(start,15,charged,1,m.ready?'#fff1bc':'#c1efdc');
+      h.r(start+charged-1,15,1,5,m.ready?'#fff4cf':'#c1efdc');
+    }
+    for(let i=1;i<8;i++){
+      const x=start+Math.round(span*i/8);
+      h.r(x,17,1,2,x<start+charged?(m.ready?'#9c8158':'#3d797b'):'#445a61');
+    }
+    if(m.ready){h.r(133,16,1,2,'#fff1bc');h.r(134,15,1,4,'#e0c783');}
+  }
   function draw(c,s,C,S,{controller=false,touch=false}={}){
     c.save();c.imageSmoothingEnabled=false;const h=helpers(c),m=model(s,C);
 
     h.r(0,0,384,25,'#101e26');h.r(0,24,384,1,'#67807e');
-    h.r(0,0,2,24,'#d78363');
-    h.r(4,2,29,20,'#192e36');
+    const trim=m.rover?'#cc9a69':'#8fb8b9';
+    h.r(0,0,2,24,trim);
+    housing(c,4,2,29,20,2,'#53666c');housing(c,5,3,27,18,1.5,'#10212a');
+    h.r(7,3,5,1,trim);h.r(29,17,1,2,'#617379');
     if(S){
-      c.save();c.beginPath();c.rect(5,3,27,18);c.clip();c.translate(18,20);c.scale(.49,.49);
+      c.save();c.beginPath();c.rect(5,3,27,18);c.clip();c.translate(18,20);
+      const scale=m.rover ? .49 : .82;c.scale(scale,scale);
       if(m.rover)S.drawRover(c,{x:-18,y:-22,w:36,h:22,face:1,vx:0,grounded:true},{parked:true});
       else S.drawPilot(c,{x:-5,y:-18,w:10,h:16,face:1,aimX:0,aimY:1},{vault:true,time:0});
       c.restore();
     }
-    const lowHealth=m.health<=Math.ceil(m.max/3),takingHit=(s.p.inv||0)>.88;
-    h.t(m.rover?'HULL':'SUIT',38,4,lowHealth?'#ffd29d':'#ede7d3',6);
-    h.t('CHG',38,15,m.ready?'#b8f4df':'#8dafa9',5.5);
-    const barX=59,barW=73;
-    for(let i=0;i<m.max;i++){
-      const x=Math.floor(barX+i*barW/m.max),w=Math.floor(barX+(i+1)*barW/m.max)-x-1;
-      const filled=i<m.health;
-      h.r(x,5,w,7,filled?(takingHit?'#ffe3ba':lowHealth?'#e47654':'#ad6855'):'#26353d');
-      h.r(x,5,w,1,filled?(lowHealth?'#ffbe82':'#e4b88c'):'#47555d');
-      if(filled)h.r(x+1,10,Math.max(1,w-2),1,lowHealth?'#a53e35':'#7f473e');
-    }
-    h.r(barX,16,barW-1,3,'#31494e');
-    if(m.charge>0){
-      const width=Math.max(1,Math.floor((barW-1)*m.charge));
-      h.r(barX,16,width,3,m.ready?'#b7e7bc':'#71c9ba');
-      h.r(barX+width-1,15,1,5,m.ready?'#fff5be':'#d2ffed');
-    }
+    drawInstruments(c,h,m,(s.p.inv||0)>.88);
     h.r(140,4,1,16,'#38515a');
     h.t(C.NAMES[s.room],149,4,'#ede8d6',6.5,82);
     const zone=C.ZONES[nodes[s.room].zone];

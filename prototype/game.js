@@ -1,21 +1,39 @@
 (function () {
   'use strict';
   const C=window.DeepRelayCore, S=window.DeepRelaySprites, E=window.DeepRelayEnvironment, WFX=window.DeepRelayWeaponFX, HUD=window.DeepRelayHUD, canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
-  // Double the backing resolution without changing the logical world, controls, or CSS size.
-  canvas.width=768;canvas.height=432;ctx.setTransform(2,0,0,2,0,0);
-  // Keep whole device-pixel multiples crisp and filter fractional scales, including fullscreen.
-  if (typeof ResizeObserver === 'function') {
-    function updateSampling() {
-      const bounds = canvas.getBoundingClientRect();
-      const scale = Math.min(bounds.width / canvas.width, bounds.height / canvas.height) * (window.devicePixelRatio || 1);
-      const multiple = Math.round(scale);
-      canvas.style.imageRendering = multiple > 0 && Math.abs(scale - multiple) < 0.001 ? 'pixelated' : 'auto';
+  // World and HUD coordinates stay at 384×216. Size the bitmap to the visible
+  // letterboxed picture, including device pixels, without changing the CSS box.
+  let backingScale=0;
+  function sizeCanvas(){
+    const box=canvas.getBoundingClientRect?.();
+    if(box&&(!box.width||!box.height)&&backingScale)return;
+    const density=window.devicePixelRatio||1;
+    const physicalScale=box?.width&&box.height ? Math.min(box.width/C.W,box.height/C.H)*density : 2;
+    // Use the most expensive tier only when the visible device pixels can show it.
+    const next=physicalScale>=3.999?4:Math.max(2,Math.min(3,Math.round(physicalScale)));
+    if(next!==backingScale){
+      const w=C.W*next,h=C.H*next;
+      if(canvas.width!==w)canvas.width=w;
+      if(canvas.height!==h)canvas.height=h;
+      ctx.setTransform(next,0,0,next,0,0);
+      ctx.imageSmoothingEnabled=false;
+      backingScale=next;
     }
-    const observer = new ResizeObserver(updateSampling);
-    observer.observe(canvas);
-    window.addEventListener('resize', updateSampling);
-    updateSampling();
+    if(canvas.style){
+      const outputScale=physicalScale/next,whole=Math.round(outputScale);
+      const sampling=whole>0&&Math.abs(outputScale-whole)<.001?'pixelated':'auto';
+      if(canvas.style.imageRendering!==sampling)canvas.style.imageRendering=sampling;
+    }
   }
+  sizeCanvas();
+  if(typeof ResizeObserver==='function')new ResizeObserver(sizeCanvas).observe(canvas);
+  window.addEventListener('resize',sizeCanvas);
+  // A running page can move between standard and Retina monitors without a CSS resize.
+  function watchDensity(){
+    const query=window.matchMedia?.('(resolution: '+(window.devicePixelRatio||1)+'dppx)');
+    query?.addEventListener?.('change',()=>{sizeCanvas();watchDensity();},{once:true});
+  }
+  watchDensity();
   const audioEngine=window.DeepRelayAudio?window.DeepRelayAudio.create():null;
   const weaponFX=WFX?WFX.create({chargeTime:s=>C.chargeTime?C.chargeTime(s):.6}):null;
   const music=window.DeepRelayMusic?window.DeepRelayMusic.create(audioEngine?{context:()=>audioEngine.getContext(),destination:()=>audioEngine.musicInput}:{}):null;
@@ -34,10 +52,27 @@
     }
   }catch(_){}
   function savePreferences(){try{localStorage.setItem(AUDIO_SETTINGS_KEY,JSON.stringify(preferences));}catch(_){}}
-  let state=C.createGame(),last=0,accumulator=0,focused=false,started=false,loadedSave=false,storageAvailable=true;
-  try{const raw=localStorage.getItem(SAVE_KEY);if(raw&&typeof C.restore==='function'){const restored=C.restore(JSON.parse(raw));if(restored){state=restored;loadedSave=true;}}}catch(_){storageAvailable=false;}
+  const rehearsalKey=new URLSearchParams(location.search).get('trial');
+  const rehearsal=rehearsalKey==='ore'?8:rehearsalKey==='glass'?17:null;
+  function newRun(){
+    const s=C.createGame();
+    if(rehearsal!==null){
+      Object.assign(s.flags,{magnet:true,drained:true,accessClear:true});
+      s.visited=[0,1,6,7,2];
+      if(rehearsal===17){
+        s.visited.push(3,4,14,15,16);
+        s.defeated.push('lantern-turret');
+      }else s.visited.push(29);
+      s.checkpoint=rehearsal;
+      C.enterRoom(s,rehearsal,C.BEACONS[rehearsal].x,C.GROUND_Y);
+      s.events.length=0;
+    }
+    return s;
+  }
+  let state=newRun(),last=0,accumulator=0,focused=false,started=false,loadedSave=false,storageAvailable=true;
+  try{const raw=rehearsal!==null?null:localStorage.getItem(SAVE_KEY);if(raw&&typeof C.restore==='function'){const restored=C.restore(JSON.parse(raw));if(restored){state=restored;loadedSave=true;}}}catch(_){storageAvailable=false;}
   state.paused=true;
-  function saveProgress(){if(typeof C.serialize!=='function')return;try{localStorage.setItem(SAVE_KEY,JSON.stringify(C.serialize(state)));storageAvailable=true;}catch(_){storageAvailable=false;}}
+  function saveProgress(){if(rehearsal!==null||typeof C.serialize!=='function')return;try{localStorage.setItem(SAVE_KEY,JSON.stringify(C.serialize(state)));storageAvailable=true;}catch(_){storageAvailable=false;}}
   const keys=new Set(),pressed=new Set();
   const gamepad=window.DeepRelayInput?window.DeepRelayInput.createGamepad():null;
 
@@ -142,7 +177,11 @@
   window.addEventListener('blur',()=>{if(started){state.paused=true;clearInput();syncMusic();}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){state.paused=true;clearInput();syncMusic();}});
   document.getElementById('pause').onclick=()=>{if(state.paused)resumeGame();else {clearInput();state.paused=true;canvas.focus({preventScroll:true});syncMusic();}};
-  document.getElementById('restart').onclick=()=>{state=C.createGame();loadedSave=false;if(weaponFX)weaponFX.clear();if(audioEngine)audioEngine.clear();clearWorldFeedback();crossing=null;viewY=40;recoil=landing=shake=0;keys.clear();pressed.clear();saveProgress();resumeGame();};
+  document.getElementById('restart').onclick=()=>{state=newRun();loadedSave=false;if(weaponFX)weaponFX.clear();if(audioEngine)audioEngine.clear();clearWorldFeedback();crossing=null;viewY=40;recoil=landing=shake=0;keys.clear();pressed.clear();saveProgress();resumeGame();};
+  if(rehearsal!==null){
+    document.getElementById('restart').textContent=rehearsal===8?'Restart gallery':'Restart span';
+    document.getElementById('reset-info').textContent='Restarts this rehearsal at the west bank.';
+  }
 
   const fullButton=document.getElementById('fullscreen'),shell=canvas.closest('.game-shell');
   function fullLabel(){fullButton.textContent=document.fullscreenElement===shell||shell.classList.contains('expanded-player')?'Exit fullscreen':'Fullscreen';}
@@ -165,12 +204,15 @@
     if(s.won)return 'victory';
     if(s.room===1&&!s.flags.drained)return 'flood';
     if(s.room===0)return 'harbor';
-    if(s.room===1)return 'dock';
     if((s.room===5&&!s.flags.boss)||(s.room===9&&!s.flags.depotClear)||(s.room===13&&!s.flags.wardenClear))return 'boss';
     if(interior(s.room))return 'interior';
-    if((s.room>=26&&s.room<=28)||s.room===30)return 'foundry';
-    if(s.room>=20&&s.room<=25)return 'switchyard';
-    return C.WORLD_ROOMS[s.room].zone==='canopy'?'canopy':'explore';
+    if(s.room===17||s.room===18)return 'glasshouse';
+    const zone=C.WORLD_ROOMS[s.room].zone;
+    if(zone==='pumps')return 'pumpworks';
+    if(zone==='depot')return 'depot';
+    if(zone==='foundry')return 'foundry';
+    if(zone==='yard')return 'switchyard';
+    return zone==='canopy'?'canopy':'explore';
   }
   function syncMusic(){
     const scene=sceneFor(state),paused=!!(state.paused||state.map||document.hidden);
@@ -382,7 +424,40 @@
       S.drawPickup(ctx,item,s.t);
     }
   }
-  function arrow(label,x,y,color=palette.mint){text(label,x,y,color,6);}
+  const routeSigns=new Map();
+  function arrow(s,label,x,y,color=palette.mint){
+    const key=label+color;
+    let sign=routeSigns.get(key);
+    if(!sign){
+      const west=label.startsWith('<'),name=label.replace(/[<>]/g,'').trim();
+      const plate=document.createElement('canvas'),d=plate.getContext('2d');
+      d.font='600 11px Consolas, "Courier New", monospace';
+      plate.width=Math.ceil(d.measureText(name).width)+26;plate.height=20;
+      const w=plate.width,h=plate.height;
+      const enamel=d.createLinearGradient(0,2,0,h);
+      enamel.addColorStop(0,'#304b50');enamel.addColorStop(.52,'#233a40');enamel.addColorStop(1,'#192e35');
+      d.fillStyle='#142329';d.fillRect(1,2,w-2,h-2);
+      d.fillStyle=enamel;d.fillRect(1,2,w-3,h-4);
+      d.fillStyle='#72837e';d.fillRect(2,1,w-5,1);
+      d.fillStyle='#4e6465';d.fillRect(1,3,1,h-7);d.fillRect(3,h-3,w-7,1);
+      d.fillStyle=color;d.font='600 11px Consolas, "Courier New", monospace';d.textBaseline='middle';
+      d.fillText(name,west?16:6,h/2+.5);
+      const a=west?8:w-9,dir=west?-1:1;
+      d.beginPath();d.moveTo(a+dir*4,10);d.lineTo(a-dir,6);d.lineTo(a-dir,9);
+      d.lineTo(a-dir*5,9);d.lineTo(a-dir*5,11);d.lineTo(a-dir,11);d.lineTo(a-dir,14);d.closePath();d.fill();
+      d.fillStyle='#a2a48d';d.fillRect(3,3,1,1);d.fillRect(w-5,h-6,1,1);
+      sign=plate;routeSigns.set(key,sign);
+    }
+    const w=sign.width/2,left=Math.max(2,Math.min(C.W-w-2,x-2));
+    const post=left+w/2,top=y-2,bottom=top+sign.height/2;
+    const ground=C.solids(s).filter(b=>post>=b.x&&post<=b.x+b.w&&b.y>=bottom-1).reduce((v,b)=>Math.min(v,b.y),C.FLOOR);
+    if(ground>=bottom){
+      ctx.fillStyle='#293c40';ctx.fillRect(post-1,bottom,2.5,ground-bottom);
+      ctx.fillStyle='#707970';ctx.fillRect(post-1,bottom,.65,ground-bottom);
+      if(ground-bottom>3){ctx.fillStyle='#56625d';ctx.fillRect(post-2.5,ground-1.5,5,1.5);}
+    }
+    ctx.drawImage(sign,left,top,w,sign.height/2);
+  }
   function showingActions(s){
     return s===state&&started&&!crossing&&!s.paused&&!s.map&&!s.won;
   }
@@ -646,32 +721,7 @@
   }
   function dispatchBooth(s){
     interiorFloor(s);
-    // Flush floor cable leads from the doorway to the physical radio cradle.
-    const b=C.YARD.rack,cx=b.x+b.w/2,wire='#817657';
-    line(40,183,cx,183,wire);line(cx,183,cx,b.y+b.h,wire);
-    const blocks=C.solids(s);
-    for(const wall of blocks){
-      tile(wall,s);
-      if(wall.y<=24||wall.x<=0||wall.x>=368||wall.y>=200)continue;
-      const x=wall.x,y=wall.y,w=wall.w,h=wall.h;
-      r(x+1,y+1,w-2,2,'#b5a68a');r(x+2,y+3,w-4,h-5,'#5a645f');
-      for(let j=3;j<w-13;j+=17){
-        r(x+j,y+5,14,h-9,'#374a4d');r(x+j+2,y+7,10,2,'#726f60');
-        r(x+j+3,y+7,5,1,'#bdac83');r(x+j+8,y+h-8,4,1,'#1c333c');
-        r(x+j+2,y+h-6,3,1,'#738176');
-      }
-    }
-    // Recess the line instruments into the north wall above the passable floor.
-    r(17,26,350,25,'#111f28');
-    if(E&&E.version>=17){
-      ctx.save();ctx.beginPath();ctx.rect(20,28,344,20);ctx.clip();
-      ctx.translate(0,12);ctx.scale(1,.38);E.drawBackground(ctx,s,{cameraY:0});ctx.restore();
-    }
-    for(let x=20;x<=365;x+=43){r(x,27,2,22,'#5e6a66');r(x+2,27,1,22,'#26383e');}
-    r(17,48,350,3,'#968b75');r(18,51,348,1,'#415152');
-    r(b.x-3,b.y-2,b.w+6,b.h+3,'#202d30');r(b.x-1,b.y,b.w+2,b.h,'#8b806b');
-    r(b.x+2,b.y+3,b.w-4,b.h-6,'#293b40');
-    r(b.x+5,b.y+b.h-6,b.w-10,2,'#b69b69');
+    const b=C.YARD.rack,cx=b.x+b.w/2;
     if(!s.flags.repeater)radioBox(cx,b.y+b.h/2-3,true);
     const rackLabel=s.flags.repeater?'CRADLE EMPTY':canUseDevice(s,'vault',b,30)?'TAKE REPEATER [E]':'REPEATER';
     text(rackLabel,b.x-13,b.y-11,s.flags.repeater?'#acb6a6':palette.ochre,6);
@@ -732,9 +782,9 @@
     if(s.room===20){
       beacon(42,146,s.checkpoint===20);
       dispatchDoor(yard.hatch,'DISPATCH',true);
-      arrow('VIADUCT >',322,170);
+      arrow(s,'VIADUCT >',322,170);
     }else if(s.room===22){
-      arrow('< THROAT',6,171);arrow('KILN >',339,171);
+      arrow(s,'< THROAT',6,171);arrow(s,'KILN >',339,171);
     }else if(s.room===23){
       kilnEquipment(s);
     }else if(s.room===24){
@@ -830,12 +880,12 @@
       for(const x of [b.x,b.x+b.w-2]){
         r(x,b.y-9,2,9,'#766558');r(x-1,b.y-10,4,3,'#c5a97c');r(x-1,b.y-9,1,2,'#6d665e');
       }
-      arrow('< FOUNDRY',6,161);arrow('ARCADE >',340,161);
+      arrow(s,'< FOUNDRY',6,161);arrow(s,'ARCADE >',340,161);
     }else if(s.room===27){
       foundryGong(s);foundryWall(s);
-      if(s.flags.bellWall)arrow('< WELL',8,166);
+      if(s.flags.bellWall)arrow(s,'< WELL',8,166);
     }else if(s.room===28){
-      lensStand(s);arrow('FOUNDRY >',329,162);
+      lensStand(s);arrow(s,'FOUNDRY >',329,162);
     }
   }
   function echoSurvey(s){
@@ -923,29 +973,79 @@
     const label=s.room===22?'TO SLUICE':'TO VIADUCT';
     r(x-22,foot-42,44,9,'#17323a');text(label,x-18,foot-41,open?'#b0ded9':palette.ochre,6);
   }
+  let shaftLining;
+  function dockShaft(){
+    if(!shaftLining){
+      const panel=document.createElement('canvas');
+      panel.width=112;panel.height=146;
+      const d=panel.getContext('2d'),w=panel.width;
+      const shadow=d.createLinearGradient(7,0,105,0);
+      shadow.addColorStop(0,'#263a40');shadow.addColorStop(.12,'#111f27');shadow.addColorStop(.42,'#08171f');
+      shadow.addColorStop(.72,'#0d2029');shadow.addColorStop(1,'#2b4147');
+      d.fillStyle=shadow;d.fillRect(8,0,96,146);
+      for(let y=7;y<146;y+=27){
+        d.fillStyle='#25343b';d.fillRect(19,y,73,1);
+        d.fillStyle='#091a23';d.fillRect(20,y+1,73,2);
+        for(const x of [26,85]){d.fillStyle='#384348';d.fillRect(x,y+3,2,1);}
+      }
+      for(const x of [11,89,98]){
+        const copper=x===89,pipe=d.createLinearGradient(x,0,x+5,0);
+        pipe.addColorStop(0,'#172a32');pipe.addColorStop(.35,copper?'#6f6956':'#5c7579');
+        pipe.addColorStop(.6,copper?'#564e41':'#354e55');pipe.addColorStop(1,'#162831');
+        d.fillStyle=pipe;d.fillRect(x,0,5,146);
+        for(let y=12+(x%8);y<146;y+=31){
+          d.fillStyle='#26383e';d.fillRect(x-1,y,7,5);
+          d.fillStyle=copper?'#85785a':'#6b7e7d';d.fillRect(x-1,y,7,1);
+        }
+      }
+      for(const x of [5,101]){
+        d.fillStyle='#172831';d.fillRect(x,0,6,146);
+        for(let y=0;y<146;y+=17){
+          d.fillStyle='#45585a';d.fillRect(x,y,6,14);
+          d.fillStyle='#788780';d.fillRect(x,y,2,13);d.fillRect(x,y,6,1);
+          d.fillStyle='#28393f';d.fillRect(x+3,y+6,2,3);
+        }
+      }
+      // Recessed route chevrons descend on the inner wall of the well.
+      for(let y=13;y<93;y+=26){
+        const glow=d.createRadialGradient(77,y,1,77,y,9);
+        glow.addColorStop(0,'#df8d4942');glow.addColorStop(1,'#d57e3d00');
+        d.fillStyle=glow;d.fillRect(68,y-9,18,18);
+        d.strokeStyle='#b78a60';d.lineWidth=1.5;d.beginPath();
+        d.moveTo(74,y-1);d.lineTo(77,y+2);d.lineTo(80,y-1);d.stroke();
+      }
+      const dark=d.createLinearGradient(0,6,0,146);
+      dark.addColorStop(0,'#06151e00');dark.addColorStop(1,'#06151ec9');
+      d.fillStyle=dark;d.fillRect(8,0,96,146);
+      shaftLining=panel;
+    }
+    ctx.drawImage(shaftLining,224,184,56,73);
+  }
   function sideScene(s,blocks){
     backdrop(s);
+    if(s.room===8)window.DeepRelayOreGallery?.drawBack(ctx,s,C);
     if(s.room===22)viaductHeadworks();
     if(E)E.drawSupports(ctx,blocks,s);
-    for(const b of blocks)tile(b,s);
+    for(const b of blocks)if(b.structure!=='ore-cart')tile(b,s);
     window.DeepRelayLandmarks?.draw(ctx,s,C);
     if(s.room===0){
-      // The backdrop supplies architecture; only real navigation markers are added.
-      beacon(37,146,s.checkpoint===0);r(228,184,48,17,'#07121c');line(228,184,240,196,'#42606a');line(276,184,264,196,'#42606a');
-      text('LOWER WORKS',225,152,palette.ochre,6);text('v  DROP  v',228,162,palette.ochre,6);
-      text(s.flags.magnet?'HOLD UP TO CLIMB':'MAGNETIC WHEELS REQUIRED',s.flags.magnet?250:222,40,s.flags.magnet?palette.mint:'#c39057',6);
-      arrow('UPPER ROUTE >',325,29);
+      dockShaft();beacon(37,146,s.checkpoint===0);
+      // The sign stands on the bank, leaving the open shaft visible from the gangway.
+      arrow(s,'PUMPS >',189,163,palette.ochre);
+      if(s.room===state.room&&s.p.x>255)
+        text(s.flags.magnet?'HOLD UP TO CLIMB':'MAGNETIC WHEELS REQUIRED',s.flags.magnet?250:222,63,s.flags.magnet?palette.mint:'#c39057',6);
+      arrow(s,'UPPER ROUTE >',325,29);
       if(s.p.climbing)text('JUMP TO KICK',267,80,palette.mint,6);
       dockReceiver(s);
-      arrow('< BELLMOUTH',5,128);
+      arrow(s,'< BELLMOUTH',5,165);
     }
     if(s.room===1){
       approachPuddle(s);
       serviceHatch(C.HATCH,'SERVICE ACCESS');beacon(106,146,s.checkpoint===1);
-      if(!s.flags.drained){text('PUMP GATE',307,93,'#ffd19b',6);}else{arrow('DRAIN CHANNEL >',280,171);text('PUMPS ONLINE',226,156,palette.mint,6);}
+      if(!s.flags.drained){text('PUMP GATE',307,93,'#ffd19b',6);}else{arrow(s,'DRAIN CHANNEL >',280,171);text('PUMPS ONLINE',226,156,palette.mint,6);}
     }
     if(s.room===2){
-      arrow('< APPROACH',5,158);
+      arrow(s,'< APPROACH',5,158);
       if(!s.flags.chassis){const item=C.CHASSIS||{x:300,y:48,w:12,h:12};r(item.x,item.y,item.w,item.h,'#694e38');r(item.x+2,item.y+2,item.w-4,item.h-4,palette.ochre);r(item.x+5,item.y+3,2,6,palette.white);r(item.x+3,item.y+5,6,2,palette.white);}
       else text('CHASSIS FITTED',267,48,palette.mint,6);
       if(!s.flags.drainCache){
@@ -957,10 +1057,10 @@
     }
     if(s.room===3){
       if (!s.p.climbing && s.p.x>145 && s.p.x<245) text('HOLD UP TO CLIMB',156,106,palette.ochre,6);
-      arrow('< BACK TO DOCK',8,170);arrow('UPPER GANTRY >',313,91);
+      arrow(s,'< BACK TO DOCK',8,170);arrow(s,'UPPER GANTRY >',313,91);
     }
     if(s.room===4){
-      beacon(318,62,s.checkpoint===4);arrow('RELAY CROWN >',315,39);text('UP + RIGHT',149,115,palette.mint,6);
+      beacon(318,62,s.checkpoint===4);arrow(s,'RELAY CROWN >',315,39);text('UP + RIGHT',149,115,palette.mint,6);
     }
     if(s.room===5){
       if(s.flags.boss)text('SIGNAL RESTORED',255,91,palette.mint,6);
@@ -968,46 +1068,48 @@
       if(guardian&&guardian.relay)crownRelay(guardian);
     }
     if(s.room===8){
-      text('CONVEYOR GALLERY',124,35,'#b29b6a',7);arrow('RUSTLUNG DEPOT >',281,169,palette.ochre);
+      window.DeepRelayOreGallery?.draw(ctx,s,C);
+      const marker=C.BEACONS[8];
+      if(marker)beacon(marker.x,marker.y,s.checkpoint===8);
     }
     if(s.room===9){
-      text('RUSTLUNG / SLAG PRESS',120,35,'#c49a66',7);arrow('< CONVEYORS',7,170,palette.ochre);
+      window.DeepRelayPress?.draw(ctx,s,C.FLOOR,s===state);
+      arrow(s,'< CONVEYORS',7,170,palette.ochre);
       if(s.flags.depotClear)beacon(100,146,s.checkpoint===9);
-      serviceHatch(C.DEPOT_HATCH,s.flags.depotClear?'COIL CHAMBER':'PRESS LOCK',s.flags.depotClear);
+      serviceHatch(C.DEPOT_HATCH,s.flags.depotClear?'COIL CHAMBER':'COIL / SEALED',s.flags.depotClear);
       for(const x of [9,372]){
         r(x,150,3,34,'#3e4848');
         for(let y=152;y<182;y+=7)r(x,y,3,3,'#d5a361');
       }
-      if(s.flags.depotClear)text('PRESS DISABLED',147,57,palette.mint,6);
-      arrow('FREIGHT >',340,128,palette.ochre);
+      arrow(s,'FREIGHT >',340,128,palette.ochre);
     }
     if(s.room===11){
-      beacon(44,146,s.checkpoint===11);text('MOSSWORKS BYPASS',173,45,'#b4cfa3',7);
-      text('CLIMB THE STEEL FACE',164,88,'#c9d7b2',6);for(let y=126;y<177;y+=16)text('^',134,y,'#a4d1b1',8);
-      arrow('< FREIGHT',6,175,'#b4cfa3');arrow('CONDENSER >',302,101,'#b4cfa3');
+      beacon(44,146,s.checkpoint===11);
+      if(s===state&&Math.abs(s.p.x-130)<42&&!s.p.climbing)text('HOLD UP TO CLIMB',164,88,'#c9d7b2',6);
+      arrow(s,'< FREIGHT',6,175,'#b4cfa3');arrow(s,'CONDENSER >',302,101,'#b4cfa3');
     }
     if(s.room===12){
-      text('CONDENSER BRIDGE',140,37,'#b5d9e7',7);arrow('< MOSSWORKS',6,172);arrow('COOLANT HEART >',287,172);
+      arrow(s,'< MOSSWORKS',6,172);arrow(s,'COOLANT HEART >',287,172);
       // End markers flank the physical gap. No cosmetic beam crosses the missing floor.
       for(const x of[157,238]){r(x,169,4,15,'#566b79');r(x-1,168,6,2,'#ddb973');}
       text('JUMP THE BREAK',166,159,'#ddca9e',6);
     }
     if(s.room===13){
-      text('COOLANT HEART',148,37,'#b5d9e7',7);arrow('< CONDENSER',7,172);
+      arrow(s,'< CONDENSER',7,172);
       const b=C.COOLING_CONSOLE,ready=s.flags.wardenClear&&!s.flags.cooling;
       const label=s.flags.cooling?'COOLING ONLINE':!ready?'WARDEN LOCK':canUseDevice(s,'rover',b,34)?'FIT JACKET [E]':'COOLING';
       instrumentPanel(b,label,ready||s.flags.cooling);
     }
     if(s.room>=14&&s.room<=19){
-      if(s.room===14){beacon(44,146,s.checkpoint===14);arrow('LANTERN >',313,169);}
-      if(s.room===15){arrow('< CANOPY',6,169);arrow('BRAMBLE >',309,169);}
-      if(s.room===16){arrow('< LANTERN',6,169);arrow('GLASSROOT >',297,91);}
-      if(s.room===17){beacon(44,146,s.checkpoint===17);text('JUMP THE BREAK',155,159,palette.ochre,6);arrow('< BRAMBLE',6,169);arrow('THORNWATCH >',292,169);}
-      if(s.room===18){arrow('< GLASSROOT',6,169);arrow('ORCHARD >',310,169);}
+      if(s.room===14){beacon(44,146,s.checkpoint===14);arrow(s,'LANTERN >',313,169);}
+      if(s.room===15){arrow(s,'< CANOPY',6,169);arrow(s,'BRAMBLE >',309,169);}
+      if(s.room===16){arrow(s,'< LANTERN',6,169);arrow(s,'GLASSROOT >',297,91);}
+      if(s.room===17){beacon(44,146,s.checkpoint===17);text('JUMP THE BREAK',155,159,palette.ochre,6);arrow(s,'< BRAMBLE',6,169);arrow(s,'THORNWATCH >',292,169);}
+      if(s.room===18){arrow(s,'< GLASSROOT',6,169);arrow(s,'ORCHARD >',310,169);}
       if(s.room===19){
         const b=C.CANOPY_RELAY,ready=C.canopyReady(s);
         const label=s.flags.canopyRelay?'RELAY ONLINE':!ready?'RELAY OFFLINE':canUseDevice(s,'rover',b,35)?'RESTORE [E]':'RELAY';
-        instrumentPanel(b,label,ready||s.flags.canopyRelay);arrow('< THORNWATCH',6,169);
+        instrumentPanel(b,label,ready||s.flags.canopyRelay);arrow(s,'< THORNWATCH',6,169);
       }
     }
     if(s.room>=20&&s.room<=25)switchyard(s);
@@ -1018,179 +1120,27 @@
     if(s.room===31)freightCrane(s);
     drawLiftStops(s);
   }
-  const interiorFloors = new Map();
-  const deckPalettes = {
-    6: ['#243940','#31494d','#3b5354','#182d34','#6f795f'],
-    7: ['#2a4148','#38545c','#496267','#20353e','#748e86'],
-    10:['#343542','#414451','#51515c','#262937','#8c7865'],
-    21:['#313e41','#3c4a4c','#515c58','#233237','#8c7f66']
-  };
-  function paintCablePanel(d){
-    const fill=(x,y,w,h,c)=>{d.fillStyle=c;d.fillRect(x,y,w,h);};
-    // Insulated bundles disappear into floor glands. Each has a shadow, jacket and tracer.
-    for(let i=0;i<4;i++){
-      const x=66+i*13,end=68+i*14;
-      for(const [offset,width,color] of [[1.5,3,'#17292e'],[0,2.5,'#283a3a'],[-.5,.6,i%2?'#967b63':'#648583']]){
-        d.strokeStyle=color;d.lineWidth=width;d.beginPath();d.moveTo(x+offset,62);
-        d.bezierCurveTo(x+offset,74,x-6+offset,77,x-5+offset,84);
-        d.bezierCurveTo(x-4+offset,92,end+offset,88,end+offset,100+i%2*4);d.stroke();
-      }
-      const y=99+i%2*4;fill(end-3,y,6,3,'#1b2c32');fill(end-2,y,4,1,'#798582');fill(end-1,y+2,2,2,'#576967');
-    }
-    fill(55,54,73,9,'#192831');fill(57,52,69,8,'#756c59');fill(58,52,67,1,'#ab9880');
-    for(let x=61;x<121;x+=11){
-      fill(x,53.5,8,4.5,'#47545a');fill(x,54,7,.5,'#99a09a');fill(x+1,57,6,1,'#283c43');
-    }
-    for(const x of [56,85,123]){fill(x,52,3,9,'#445157');fill(x,52,1,7,'#a7a38f');}
-    for(const x of [66,79,92,105]){fill(x-2,59,4,4,'#344650');fill(x-1.5,59,3,1,'#ac946f');}
-    fill(105,49,14,14,'#192932');fill(105,48,13,13,'#7b796c');
-    fill(106,49,11,11,'#495b5c');fill(107,50,9,.5,'#aea58a');
-    for(let y=52;y<58;y+=1.5)fill(108,y,6,.5,'#263e45');
-    fill(115,57,1,1,'#daaa72');
-  }
-  function paintPumpWindow(d,drained){
-    const fill=(x,y,w,h,c)=>{d.fillStyle=c;d.fillRect(x,y,w,h);};
-    const disk=(x,y,r,c)=>{d.fillStyle=c;d.beginPath();d.arc(x,y,r,0,Math.PI*2);d.fill();};
-    const x=58,y=52,w=186,h=68;
-    fill(x+2,y+2,w,h,'#172c34');fill(x,y,w,h,'#687875');fill(x+1,y+1,w-2,1,'#a3a994');
-    fill(x+3,y+3,w-6,h-6,'#223742');
-    d.save();d.beginPath();d.rect(64,57,174,57);d.clip();
-    const shaft=d.createLinearGradient(0,57,0,114);
-    shaft.addColorStop(0,'#152a33');shaft.addColorStop(.64,'#385259');shaft.addColorStop(1,'#233a42');fill(64,57,174,57,shaft);
-    // The pump casing sits beyond the glass, behind the waterline and steel mullions.
-    for(const px of [78,201,219]){
-      fill(px-2,57,5,58,'#1f333e');fill(px-1,57,1,58,'#556c6e');
-      for(let py=60;py<113;py+=16){fill(px-3,py,7,2,'#344c54');fill(px-3,py,7,.5,'#70817b');}
-    }
-    fill(128,78,47,8,'#243941');fill(128,78,47,1,'#667774');
-    disk(144,83,22,'#172f39');disk(144,82,21,'#7a7d6c');disk(144,82,19,'#3d5d63');disk(144,82,16,'#173641');
-    for(let i=0;i<8;i++){
-      d.save();d.translate(144,82);d.rotate(i*Math.PI/4);
-      d.fillStyle='#587575';d.beginPath();d.moveTo(3,-1);d.quadraticCurveTo(6,-6,12,-8);
-      d.lineTo(14,-4);d.quadraticCurveTo(9,-4,4,1);d.closePath();d.fill();d.restore();
-      const a=i*Math.PI/4;disk(144+18.5*Math.cos(a),82+18.5*Math.sin(a),.8,'#a19f82');
-    }
-    disk(144,82,4.5,'#808879');disk(144,82,2.5,'#34525b');
-    const level=drained?106:91,water=d.createLinearGradient(0,level,0,115);
-    water.addColorStop(0,'#589490a8');water.addColorStop(1,'#254f5bc9');fill(64,level,174,115-level,water);
-    for(let strip=0;strip<3;strip++)for(let i=0;i<7;i++){
-      const px=64+(i*29+strip*13)%169;fill(px,level+strip*2+(i%2)*.5,4+i%3*2,.5,strip?'#749c974d':'#a0bbb37a');
-    }
-    for(const px of [99,186]){
-      fill(px,56,3.5,59,'#243a44');fill(px,56,.5,59,'#778783');
-      d.fillStyle='#b4d4c411';d.beginPath();d.moveTo(px+4,56);d.lineTo(px+13,56);d.lineTo(px-8,114);d.lineTo(px-13,114);d.closePath();d.fill();
-    }
-    d.restore();
-    fill(62,114,178,3,'#4b6369');fill(61,117,180,1,'#b3ac92');
-    for(const px of [60,101,146,188,241])for(const py of [54,117.5]){
-      fill(px,py,1.5,1.5,'#283c40');fill(px,py,.5,.5,'#c4c5ad');
-    }
-  }
   function interiorFloor(s){
-    const key=s.room===7?'pump-'+Boolean(s.flags.drained):s.room;
-    let floor=interiorFloors.get(key);
-    if(!floor){
-      const colors=deckPalettes[s.room];
-      floor=document.createElement('canvas');floor.width=768;floor.height=432;
-      const d=floor.getContext('2d');d.scale(2,2);
-      const plate=(x,y,w,h,color)=>{d.fillStyle=color;d.fillRect(x,y,w,h);};
-      const rivet=(x,y)=>{plate(x,y,1.5,1.5,colors[3]);plate(x,y,.5,.5,'#79807a');};
-      const groove=(x,y,w,h)=>{
-        plate(x,y,w,h,colors[3]);plate(x,y+h-.5,w,.5,colors[2]);
-        for(let i=2;i<w-2;i+=3){plate(x+i,y+1,1.5,h-2,colors[1]);plate(x+i,y+1,.5,h-2,colors[2]);}
-      };
-      plate(0,24,384,192,colors[0]);
-      // Laid in courses. Fine seams, screw heads and service grilles sit flush with the floor.
-      for(let row=0;row<8;row++){
-        const y=34+row*23;
-        for(let col=-1;col<9;col++){
-          const x=16+col*51+(row%2)*25,seam=(col+row+8)%3;
-          const coating=d.createLinearGradient(x,y,x+28,y+23);
-          coating.addColorStop(0,colors[seam===0?1:0]);coating.addColorStop(1,colors[seam===2?1:0]);
-          plate(x+1,y+1,50,22,coating);plate(x,y,51,1,colors[3]);plate(x,y,.5,23,colors[3]);
-          plate(x+1,y+1,49,.5,colors[2]);rivet(x+3,y+3);rivet(x+46,y+19);
-          if((col+row*3+15)%5===0){
-            plate(x+10,y+12,6,.5,'#52645e');plate(x+16,y+11.5,3,.5,'#4b5b58');
-          }
-        }
-      }
-      if(s.room===6){
-        for(const y of [48,184])for(const x of [63,122,181,240,299])groove(x,y,35,5);
-        // Breaks in the paint mark the two maintenance lanes around the dividing walls.
-        for(const x of [133,247])for(let y=53;y<179;y+=13)plate(x,y,1.5,7,'#7c79604f');
-      }else if(s.room===10){
-        for(const rad of [32,34.5,51]){
-          d.strokeStyle=rad===34.5?'#7d6c5e88':'#292d3b';d.lineWidth=rad===51?.5:1;
-          d.beginPath();d.arc(196,116,rad,0,Math.PI*2);d.stroke();
-        }
-        for(const x of [55,284])groove(x,169,38,5);
-      }else{
-        for(const x of [68,127,186,245])groove(x,s.room===7?145:182,33,5);
-      }
-      // Soft light falls across the plating. The small contact shadows define the walls below.
-      for(const x of [57,185,318]){
-        const light=d.createRadialGradient(x,45,2,x,45,65);
-        light.addColorStop(0,s.room===10?'#e6ae791c':'#b2dacb1c');light.addColorStop(1,'#9cd3cc00');
-        plate(x-65,24,130,90,light);
-      }
-      const edge=d.createLinearGradient(0,40,0,51);edge.addColorStop(0,'#07141b99');edge.addColorStop(1,'#07141b00');
-      plate(16,40,352,11,edge);plate(16,40,2,160,'#0c192244');
-      if(s.room===6)paintCablePanel(d);
-      if(s.room===7)paintPumpWindow(d,s.flags.drained);
-      interiorFloors.set(key,floor);
-    }
-    ctx.drawImage(floor,0,0,384,216);
-    E?.drawInteriorDetail?.(ctx,s);
+    window.DeepRelayInteriorArt.drawDeck(ctx,s,C);
   }
   function interiorDoor(b,label,open){
-    const x=b.x,y=b.y,w=b.w,h=b.h,light=open?'#b0eddb':'#ffc393';
-    const fill=(dx,dy,width,height,color)=>{ctx.fillStyle=color;ctx.fillRect(x+dx,y+dy,width,height);};
-    fill(2,2,w-4,h-1,'#101e26');fill(0,4,w,h-7,'#485961');
-    fill(2,1,w-4,h-3,'#73827e');fill(3,2,w-6,1,'#a3ada0');
-    fill(3,4,w-6,h-7,'#182b34');fill(4,5,w-8,h-9,'#0c1c25');
-    if(open){
-      const depth=ctx.createLinearGradient(x,y+5,x,y+h-3);
-      depth.addColorStop(0,'#0a141d');depth.addColorStop(.62,'#203a41');depth.addColorStop(1,'#3b5557');
-      fill(5,6,w-10,h-10,depth);fill(5,6,1,h-10,'#41616a');fill(w-6,6,1,h-10,'#33434a');
-      for(let i=0;i<3;i++)fill(6,h-7+i*1.5,w-12,.5,i%2?'#62706b':'#273739');
-    }else{
-      fill(5,6,w-10,h-10,'#4a5054');
-      for(let v=8;v<h-5;v+=4){fill(5,v,w-10,1,'#25363e');fill(5,v+1,w-10,.5,'#778079');}
-      fill(w/2-2,h/2-1,4,3,'#a07d61');
-    }
-    for(const dx of [1,w-3]){fill(dx,7,1.5,h-15,'#98a39a');fill(dx,h-6,1.5,1,'#b3aca0');}
-    fill(w/2-4,1,8,2.5,'#1b272e');fill(w/2-3,1.5,6,1,light);
-
-    // The open threshold points into the passage. Bolted crossbars mark an interlock.
-    if(open) {
-      const mid=Math.floor(w/2);
-      for(let j=0;j<3;j++){
-        fill(mid-1-j,h-11+j,2,1,'#a5d7c1');
-        fill(mid+j,h-11+j,2,1,'#a5d7c1');
-      }
-      fill(-1,7,2,Math.max(2,h-14),'#58958b');
-      fill(w-1,7,2,Math.max(2,h-14),'#58958b');
-    }else{
-      fill(4,Math.floor(h*.53)-1,w-8,3,'#27353b');
-      for(let j=5;j<w-6;j+=5)fill(j,Math.floor(h*.53),3,1,'#e7ad69');
-    }
-    text(label,x-5,y-9,open?palette.mint:palette.ochre,6);
+    window.DeepRelayInteriorArt.drawDoor(ctx,b,open);
+    text(label,b.x-5,b.y-9,open?palette.mint:palette.ochre,6);
   }
   function vaultScene(s){
     if(s.room===21){dispatchBooth(s);return;}
     interiorFloor(s);
-    for(const b of C.solids(s))tile(b,s);
     window.DeepRelayLandmarks?.draw(ctx,s,C);
     interiorDoor(C.DOOR,s.room===7?'ACCESS':s.room===10?'DEPOT':'OUTSIDE',true);
     if(s.room===6){
       // The panel pilot lamp shares the interlock state with the pressure door.
       const open=C.passageOpen(s,6,7);
-      r(116,51,1,2,open?palette.mint:palette.ochre);
+      r(116,55,3,1,open?palette.mint:palette.ochre);
       interiorDoor(C.INNER_DOOR,open?'PUMP CONTROL':'INTERLOCK',open);
       text(open?'INTERLOCK OPEN':'CLEAR THE MAINTENANCE ENCOUNTER',open?250:135,34,open?palette.mint:palette.ochre,6);
     }else if(s.room===7){
       const b=C.CONSOLE,online=s.flags.magnet&&s.flags.drained;
-      r(b.x-2,b.y-3,24,25,'#5c7974');r(b.x+1,b.y+1,18,12,online?palette.mint:palette.ochre);r(b.x+4,b.y+4,12,5,'#153d48');r(b.x+2,b.y+16,3,2,palette.white);
+      window.DeepRelayInteriorArt.drawPumpDesk(ctx,b,online);
       text(online?'PUMPS ONLINE':canUseDevice(s,'vault',b,35)?'START PUMPS [E]':'PUMP CONTROL',b.x-16,b.y-13,palette.mint,6);
     }else if(s.room===10){
       const nodes=C.COIL_NODES,sequence=s.coilSequence,b=C.COIL_CONSOLE,pulse=C.coilPulse(s);
@@ -1211,15 +1161,13 @@
         }
       }
       for(let i=0;i<nodes.length;i++){const n=nodes[i],done=sequence>i,lit=pulse&&pulse.node===i&&pulse.travel>=.9;
-        r(n.x-2,n.y-2,n.w+4,n.h+4,'#081923');r(n.x,n.y,n.w,n.h,'#50665a');r(n.x+2,n.y+2,n.w-4,n.h-4,done?'#28645f':'#223e41');
-        r(n.x+6,n.y+4,6,10,lit?palette.white:done?palette.mint:'#5c7668');r(n.x+4,n.y+8,10,2,lit?palette.ochre:done?palette.white:'#a8a57c');
+        window.DeepRelayInteriorArt.drawCoilNode(ctx,n,done,lit);
         if(lit||showFault&&sequence>0&&i===sequence-1){r(n.x-3,n.y-3,n.w+6,2,lit?palette.ochre:palette.mint);r(n.x-3,n.y-2,2,n.h+4,lit?palette.ochre:palette.mint);}
         if(showFault&&s.coilFaultNode===i){line(n.x+3,n.y+3,n.x+15,n.y+15,palette.rust);line(n.x+15,n.y+3,n.x+3,n.y+15,palette.rust);}
         const label=n.id.toUpperCase()+(sequence<3&&!done&&canUseDevice(s,'vault',n,29)?' [E]':'');
         text(label,n.x-1,n.y+n.h+4,done?palette.mint:'#aabbb0',6);
       }
-      r(b.x-4,b.y-4,b.w+8,b.h+8,'#0b202a');r(b.x,b.y,b.w,b.h,'#768675');r(b.x+3,b.y+3,b.w-6,b.h-6,'#193f43');
-      circle(b.x+12,b.y+12,7,s.flags.pulseCoil?'#2f7774':sequence===3?'#a18249':'#3a5554');circle(b.x+12,b.y+12,3,s.flags.pulseCoil?palette.mint:sequence===3?palette.ochre:'#60776b');
+      window.DeepRelayInteriorArt.drawCoilHub(ctx,b,sequence===3,s.flags.pulseCoil);
       const atConsole=canUseDevice(s,'vault',b,32);
       const label=s.flags.pulseCoil?'PULSE COIL FITTED':atConsole?(sequence===3?'INSTALL [E]':'REPLAY [E]'):'COIL CONSOLE';
       text(label,b.x+b.w+5,b.y-2,s.flags.pulseCoil?palette.mint:palette.ochre,6);
@@ -1254,7 +1202,8 @@
   function launchCard(s) {
     ctx.save();
     r(0, 0, C.W, C.H, '#081320');
-    if (titleArt.complete && titleArt.naturalWidth) ctx.drawImage(titleArt, 0, 0, C.W, C.H);
+    if(rehearsal!==null)drawLandscape(s);
+    else if (titleArt.complete && titleArt.naturalWidth) ctx.drawImage(titleArt, 0, 0, C.W, C.H);
     else if (background.complete && background.naturalWidth) {
       ctx.drawImage(background, 0, 0, C.W, C.H);
       r(0, 0, C.W, C.H, '#07132096');
@@ -1269,7 +1218,7 @@
     r(19, 115, 117, 1, '#799892');
     r(19, 115, 21, 1, '#ffbd72');
     for (let i=0; i<3; i++) r(20+i*4,131+i,2,6-i*2,'#9fe9ce');
-    text(loadedSave ? 'CONTINUE' : 'START ENGINE', 37, 130, '#f2edda', 9);
+    text(rehearsal!==null?C.NAMES[rehearsal].toUpperCase():loadedSave?'CONTINUE':'START ENGINE',37,130,'#f2edda',9);
     text(touchDevice?'Tap to play':'Enter or click', 37, 144, '#b6d2cc', 7);
     if (loadedSave) text(C.NAMES[s.room], 37, 160, '#edba83', 7);
     ctx.restore();
@@ -1420,23 +1369,35 @@
     ctx.restore();
   }
 
+  let reflectionBand=null;
   function waterReflections(s,screenX) {
     if (s.room !== 1 || s.flags.drained) return;
     const {left, right} = C.APPROACH_PUDDLE;
     const surface = C.FLOOR - 2, view = renderViewY(s.room);
     ctx.save();
     ctx.beginPath();ctx.rect(left, surface, right-left, 6);ctx.clip();
-    // Copy three narrow scanlines of the visible wheels or boots onto the water.
-    // The source uses the backing canvas, so camera motion never offsets the reflection.
+    // Copy the visible band once. Self-blitting the full display for each
+    // wheel/ripple can force a separate whole-frame snapshot on canvas backends.
+    let sampled=false;
     function reflect(actor) {
       if (!actor || Math.abs(actor.y + actor.h - C.FLOOR) > 2) return;
       const x = Math.max(left, Math.floor(actor.x)-1);
       const w = Math.min(right, Math.ceil(actor.x+actor.w)+1) - x;
       if (w <= 0) return;
+      if(!sampled){
+        if(!reflectionBand)reflectionBand=document.createElement('canvas');
+        const width=(right-left)*backingScale,height=3*backingScale;
+        if(reflectionBand.width!==width)reflectionBand.width=width;
+        if(reflectionBand.height!==height)reflectionBand.height=height;
+        const band=reflectionBand.getContext('2d');
+        band.clearRect(0,0,width,height);
+        band.drawImage(canvas,(left+screenX)*backingScale,(surface-view-4)*backingScale,width,height,0,0,width,height);
+        sampled=true;
+      }
       for (let row=0; row<3; row++) {
         const drift=Math.round(Math.sin(s.t*3+row*.9));
         ctx.globalAlpha=.44-row*.1;
-        ctx.drawImage(canvas,(x+screenX)*2,(surface-view-2-row)*2,w*2,2,x+drift,surface+row,w,1);
+        ctx.drawImage(reflectionBand,(x-left)*backingScale,(2-row)*backingScale,w*backingScale,backingScale,x+drift,surface+row,w,1);
       }
       ctx.globalAlpha=.85;
       r(x+1,surface+1,Math.min(4,w),.5,'#a6d4c4');
@@ -1484,14 +1445,23 @@
       ctx.translate(Math.round(Math.sin(s.t*67)*strength*2)/2,Math.round(Math.cos(s.t*82)*strength)/2);
     }
     ctx.translate(0,-renderViewY(s.room));
+    const lightBlocks=[];
     // Paint both pieces of terrain first. The player and projectiles can straddle their seam.
     for(const layer of view.rooms){
       const here=layer.room===s.room;
       const region=here?s:C.previewRoom(s,layer.room);
       const terrain=C.solids(region);
+      if(showPlayer){
+        const offset=layer.x+view.x;
+        for(const b of terrain)lightBlocks.push(here?b:{x:b.x+offset,y:b.y,w:b.w,h:b.h});
+      }
       ctx.save();ctx.translate(layer.x,0);
       ctx.beginPath();ctx.rect(0,-C.H,C.W,3*C.H);ctx.clip();
+      // The illustrations and material faces have continuous tones. Filter their
+      // 2x caches on larger displays; the actor sheets keep their pixel sampling.
+      ctx.imageSmoothingEnabled=backingScale>2;
       if(overhead)vaultScene(region);else sideScene(region,terrain);
+      ctx.imageSmoothingEnabled=false;
       if(!motionPreference?.matches)lightTerrain(terrain,region.shots);
       if(!here){
         ctx.fillStyle='#051822';
@@ -1505,6 +1475,7 @@
     }
     ctx.translate(-view.x,0);
     const blocks=C.solids(s);
+    if(showPlayer)window.DeepRelayWorklights?.draw(ctx,s,lightBlocks);
     drawContacts(s);
     ctx.save();ctx.fillStyle='#051822';
     if(s.parked&&!overhead)contactShadow(s.parked,blocks,false,true);
@@ -1532,9 +1503,23 @@
 
   function captureLandscape(){
     const frame=document.createElement('canvas');
-    frame.width=canvas.width;frame.height=viewport.height*2;
-    frame.getContext('2d').drawImage(canvas,0,viewport.top*2,frame.width,frame.height,0,0,frame.width,frame.height);
+    frame.width=canvas.width;frame.height=viewport.height*backingScale;
+    frame.getContext('2d').drawImage(canvas,0,viewport.top*backingScale,frame.width,frame.height,0,0,frame.width,frame.height);
     return frame;
+  }
+
+  function screenOccluders(s){
+    const view=navigation.cameraFrame(C,s),dy=renderViewY(s.room);
+    const blocks=[];
+    for(const layer of view.rooms){
+      const region=layer.room===s.room?s:C.previewRoom(s,layer.room);
+      for(const b of C.solids(region)){
+        const left=Math.max(0,layer.x+b.x),right=Math.min(C.W,layer.x+b.x+b.w);
+        const top=Math.max(viewport.top,b.y-dy),bottom=Math.min(viewport.top+viewport.height,b.y+b.h-dy);
+        if(left<right&&top<bottom)blocks.push({x:left,y:top,w:right-left,h:bottom-top});
+      }
+    }
+    return blocks;
   }
 
   function drawIncline(fromX,fromY,toX,toY,car,progress){
@@ -1575,6 +1560,7 @@
       if(!crossing.arrival){
         drawLandscape(s,!crossing.traveller);
         crossing.arrival=captureLandscape();
+        if(crossing.traveller)crossing.arrivalBlocks=screenOccluders(s);
       }
       const frame=navigation.transitionFrame(crossing.route,crossing.time/crossing.duration,crossing.reduced);
       ctx.save();ctx.beginPath();ctx.rect(0,viewport.top,C.W,viewport.height);ctx.clip();
@@ -1594,6 +1580,11 @@
           drawIncline(p.x+half+frame.departing.x,p.y+car.h+frame.departing.y,
             toX+half+frame.arriving.x,toY+car.h+frame.arriving.y,car,progress);
         }
+        const beamBlocks=[];
+        for(const [blocks,shift] of [[crossing.departureBlocks,frame.departing],[crossing.arrivalBlocks,frame.arriving]]){
+          for(const b of blocks)beamBlocks.push({x:b.x+shift.x,y:b.y+shift.y,w:b.w,h:b.h});
+        }
+        window.DeepRelayWorklights?.draw(ctx,{mode:'rover',p:car},beamBlocks);
         rover(car,s.flags.magnet);
       }
       ctx.restore();
@@ -1617,10 +1608,10 @@
     const controller=lastInput==='gamepad';
     let status=controlText(prompt||(s.messageTime>0?s.message:C.objective(s)));
     if(s.map)status=lastInput==='touch'?'Map open. Tap Map to close.':controller?'Map open. Press View or click the game to close.':'Map open. Press M or click the game to close.';
-    if(s.paused)status=started?'Paused. Choose Resume to continue.':loadedSave?'Saved checkpoint ready. Choose Continue.':'Choose Play to start the rover at Service Dock.';
+    if(s.paused)status=started?'Paused. Choose Resume to continue.':rehearsal!==null?'Choose Play to start at the '+C.NAMES[rehearsal]+' beacon.':loadedSave?'Saved checkpoint ready. Choose Continue.':'Choose Play to start the rover at Service Dock.';
     if(s.won)status='Relay restored. Press '+(lastInput==='touch'?'Use':controller?'B':'E')+' to keep exploring.';
     const caption=document.getElementById('status');if(caption.textContent!==status)caption.textContent=status;
-    const saveLabel=document.getElementById('save-status');if(saveLabel){const label=storageAvailable?'Progress saves at beacons and upgrades.':'Storage unavailable. Progress lasts for this session.';if(saveLabel.textContent!==label)saveLabel.textContent=label;}
+    const saveLabel=document.getElementById('save-status');if(saveLabel){const label=rehearsal!==null?C.NAMES[rehearsal]+' rehearsal. Progress lasts for this session.':storageAvailable?'Progress saves at beacons and upgrades.':'Storage unavailable. Progress lasts for this session.';if(saveLabel.textContent!==label)saveLabel.textContent=label;}
     const padLabel=document.getElementById('controller-status');if(padLabel){const label=lastInput==='touch'?'Touch controls active. Slide the direction pad while holding an action.':padStatus.connected?(!started?'Controller connected · Click Play or Continue first':document.activeElement!==canvas?'Controller connected · Click the game to control':padStatus.armed?'Controller ready · A jump · X fire · Y charge · B interact':'Controller connected · release controls to continue'):'Keyboard ready · Press a controller button to connect';if(padLabel.textContent!==label)padLabel.textContent=label;}
   }
   function targetViewY(s){
@@ -1639,7 +1630,8 @@
     let save=false;
     const recovery=s.events.some(e=>e.type==='recovery'||e.type==='death');
     for(const e of s.events){
-      if(['checkpoint','upgrade','health-upgrade','win','room','destroy','signal','relay','receiver-recorded','bell-break'].includes(e.type))save=true;
+      if(['checkpoint','upgrade','health-upgrade','win','room','destroy','signal','relay','receiver-recorded','bell-break','ore-dispatch','ore-dock'].includes(e.type))save=true;
+      if(e.type==='ore-dock'&&s.room!==8)continue;
       const x=Number.isFinite(e.x)?e.x:s.p.x+s.p.w/2,y=Number.isFinite(e.y)?e.y:s.p.y+8;
       const effect={...e,x,y,coil:!!s.flags.pulseCoil,pilot:e.pilot??(s.mode!=='rover')};
       if(e.type==='jump')effect.pool=shallowWater(s,y);
@@ -1653,14 +1645,16 @@
             let traveller=null;
             if(!reduced&&before?.mode==='rover'&&s.mode==='rover'&&route.style!=='hatch'){
               traveller={x:before.p.x-navigation.cameraFrame(C,before).x,y:before.p.y-renderViewY(from),face:before.p.face};
-              drawLandscape(before,false);
             }
-            crossing={route,reduced,time:0,duration:navigation.transitionDuration(route,reduced),departure:captureLandscape(),arrival:null,traveller};
+            if(before)drawLandscape(before,!traveller);
+            crossing={route,reduced,time:0,duration:navigation.transitionDuration(route,reduced),departure:captureLandscape(),arrival:null,
+              departureBlocks:traveller?screenOccluders(before):null,traveller};
           }else crossing=null;
           viewY=targetViewY(s);
         }
       }
       recordCue(effect,s);
+      if(e.type==='impact'&&e.ram)window.DeepRelayPress?.impact(s,e);
       if(weaponFX)weaponFX.emit(effect,s);
       const heard=audioEngine&&audioEngine.play(effect);
       if(heard&&music&&(e.type==='receiver-pulse'||e.type==='guardian-pulse'||e.type==='puddle-charge')){
@@ -1669,6 +1663,7 @@
       }
       if(heard&&music&&e.type==='arc-lock')music.duck(.44,.28);
       if(heard&&music&&e.type==='bell-lock')music.duck(.52,.22);
+      if(heard&&music&&e.type==='ore-dock')music.duck(.68,.23);
       if(e.type==='shot'||e.type==='charge-shot'){
         const charged=e.type==='charge-shot';
         recoil=effect.pilot?(charged?.0825:.044):(charged?.175:.135);
@@ -1752,6 +1747,14 @@
           const metal=C.solids(state).some(b=>b.metal&&b.y===y&&b.x<state.p.x+state.p.w&&b.x+b.w>state.p.x);
           const pool=shallowWater(state,y);
           const effect={type:'land',x,y,pool,wet:!!pool&&x>=pool.left&&x<=pool.right,metal,pilot:state.mode==='pilot'};
+          if(state.room===17){
+            const root=C.SPAN_ROOTS.find(b=>Math.abs(b.y-y)<1&&b.x<state.p.x+state.p.w&&b.x+b.w>state.p.x);
+            if(root){
+              const contact=Math.max(root.x,Math.min(root.x+root.w,x));
+              window.DeepRelayLandmarks?.touchGlass(state,contact,fallSpeed);
+              effect.glass=true;
+            }
+          }
           if(weaponFX)weaponFX.emit(effect,state);if(audioEngine)audioEngine.play(effect);
         }
         recoil=Math.max(0,recoil-1/60);landing=Math.max(0,landing-1/60);shake=Math.max(0,shake-1/60);
