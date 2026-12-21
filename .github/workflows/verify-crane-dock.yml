@@ -1,15 +1,25 @@
-name: Verify Crane Dock route
+name: Verify Deep Relay
+
 on:
   push:
-    paths:
-      - 'prototype/deep-relay-crane-dock.html'
-      - 'prototype/crane-dock-route.test.cjs'
-      - '.github/workflows/verify-crane-dock.yml'
+    branches: [main]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   route:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: Run route regression
-        run: node --test prototype/crane-dock-route.test.cjs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Run game regression tests
+        run: node --test
